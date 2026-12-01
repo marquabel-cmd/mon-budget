@@ -1573,6 +1573,49 @@ async function tousLesCas() {
     CURRENT_USER_ID = vraiUser;
   }
 
+  // ── Ajout rapide : jour prérempli à la date du jour (13.78) ────────
+  {
+    const AN = String(new Date().getFullYear());
+    const SUIV = String(new Date().getFullYear() + 1);
+    const JOUR = String(new Date().getDate());
+    const cat = getVarCats()[0] && getVarCats()[0].key;
+    const champJour = () => document.getElementById('qa-day').value;
+    DATA = { [AN]: annee(), [SUIV]: annee() };
+    DATA[AN].vars = { [cat]: [] };
+    DATA[SUIV].vars = { [cat]: [] };
+
+    openQuickAdd(AN, cat);
+    check('ajout rapide \u00b7 le jour est pr\u00e9rempli \u00e0 la date du jour',
+      champJour() === JOUR, `« ${champJour()} » au lieu de « ${JOUR} »`);
+
+    // Le champ reste un champ de saisie ordinaire
+    const champ = document.getElementById('qa-day');
+    check('ajout rapide \u00b7 le jour reste modifiable',
+      !champ.disabled && !champ.readOnly, 'champ verrouill\u00e9');
+
+    // Une ann\u00e9e qui n'est pas l'ann\u00e9e en cours : dater du jour n'aurait pas de sens
+    openQuickAdd(SUIV, cat);
+    check('ajout rapide \u00b7 rien de pr\u00e9rempli hors de l\u2019ann\u00e9e en cours',
+      champJour() === '', `« ${champJour() }» au lieu de vide`);
+
+    // La modification d'une transaction garde SA date, pas celle du jour
+    const autreJour = JOUR === '7' ? 8 : 7;
+    DATA[AN].vars[cat] = [{ id: 1, month: 0, date: String(autreJour).padStart(2, '0') + '/01/' + AN,
+                            amount: -12, method: 'carte', comment: '' }];
+    openEditTx(AN, cat, 1);
+    check('ajout rapide \u00b7 modifier une transaction garde sa propre date',
+      champJour() === String(autreJour), `« ${champJour()} » au lieu de « ${autreJour} »`);
+
+    // Une transaction sans date ne s'en voit pas attribuer une au passage
+    DATA[AN].vars[cat] = [{ id: 2, month: 0, amount: -12, method: 'carte', comment: '' }];
+    openEditTx(AN, cat, 2);
+    check('ajout rapide \u00b7 une transaction sans date n\u2019en re\u00e7oit pas une',
+      champJour() === '', `« ${champJour()} » au lieu de vide`);
+
+    document.getElementById('quick-add-overlay').style.display = 'none';
+    _qaEditTxId = null;
+  }
+
   DATA = sauve;
   return res;
 }

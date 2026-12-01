@@ -7120,7 +7120,13 @@ function openQuickAdd(year, catKey) {
   if (qaAccWrap) qaAccWrap.style.display = _accs.length > 1 ? 'block' : 'none';
   // Reset fields
   document.getElementById('qa-amount').value = '';
-  document.getElementById('qa-day').value = '';
+  // Jour prérempli à la date du jour : on saisit presque toujours une dépense
+  // le jour où on la fait. Le champ reste librement modifiable.
+  // Seulement si l'année ouverte est l'année en cours : dater du 1er décembre
+  // une dépense saisie dans l'onglet 2027 n'aurait aucun sens.
+  const _auj = new Date();
+  document.getElementById('qa-day').value =
+    (year === String(_auj.getFullYear())) ? String(_auj.getDate()) : '';
   document.getElementById('qa-comment').value = '';
   document.getElementById('qa-error').textContent = '';
   // Reset remboursement checkbox
@@ -11821,8 +11827,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.77';
-const SW_VERSION = 'v357';
+const APP_VERSION = '13.78';
+const SW_VERSION = 'v358';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
@@ -13725,6 +13731,12 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 // EmailJS SDK supprimé — emails via Cloudflare Worker
 const CHANGELOG = {
+  '13.78': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📅', text: 'La fenêtre d’ajout rapide préremplit le jour avec la date du jour. On saisit presque toujours une dépense le jour où on la fait : le champ était vide et demandait une frappe de plus à chaque transaction. Il reste librement modifiable, et rien n’est prérempli si l’onglet ouvert porte sur une autre année que l’année en cours. Modifier une transaction existante conserve toujours sa propre date.' }
+    ]
+  },
   '13.77': {
     date: 'Novembre 2026',
     items: [
