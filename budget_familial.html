@@ -98,6 +98,14 @@
 [data-theme="dark"] .charge-table tbody td{border-bottom-color:var(--border);color:var(--text)}
 [data-theme="dark"] .charge-table tbody td.lbl-col{background:var(--surface)}
 [data-theme="dark"] .charge-table tbody tr:hover td.lbl-col{background:rgba(100,110,210,0.28)}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td{background:#313b6b;color:#e8ecff;font-weight:800;font-size:13px;border-top:3px solid #6b78f5}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td.lbl-col{background:#313b6b;color:#e8ecff;font-size:13px}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td.tot-col{background:#4451c9;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #6b78f5}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td{background:#0f3a2c;color:#8ff0cd;font-weight:800;font-size:13px;border-top:3px solid #00a87c}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.lbl-col{background:#0f3a2c;color:#8ff0cd;font-size:13px}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.neg{color:#ff9aa4}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.tot-col{background:#0a7a5a;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #0fae80}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.tot-col.neg{color:#ffc9cf}
 [data-theme="dark"] .cell-amt{color:var(--text)}
 [data-theme="dark"] .sep-row td{background:#1a3566}
 [data-theme="dark"] .occ-row td{background:#2a2810}
@@ -392,6 +400,20 @@ header p{font-size:12px;color:rgba(255,255,255,0.5);margin:0}
 .charge-table tbody tr.tot-sorties td{background:#e7eaf8;color:#2b3568;font-weight:700;font-size:12px}
 .charge-table tbody tr.tot-sorties td.lbl-col{background:#e7eaf8;color:#2b3568;font-size:12px}
 .charge-table tbody tr.tot-sorties td.tot-col{background:#d4daf2;color:#2b3568;font-weight:800;font-size:13px}
+/* Ligne TOTAL des charges : le chiffre dominant de la section. Ses couleurs
+   vivaient en dur dans le HTML, pensées pour le thème sombre seulement ; en
+   clair cela donnait du blanc sur un lavande très pâle. Sélecteurs assez
+   spécifiques pour battre td.lbl-col (collante, fond var(--bg)) et td.tot-col. */
+.charge-table tbody tr.tot-charges td{background:#ccd3f7;color:#1b2254;font-weight:800;font-size:13px;border-top:3px solid #4a58d8}
+.charge-table tbody tr.tot-charges td.lbl-col{background:#ccd3f7;color:#1b2254;font-size:13px}
+.charge-table tbody tr.tot-charges td.tot-col{background:#4a58d8;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #3a47bd}
+/* Ligne REVENU TOTAL : même recette, en vert. La colonne de libellé et celle du
+   total imposaient sinon leur propre fond et trouaient la ligne. */
+.charge-table tbody tr.tot-revenus td{background:#c9f0e2;color:#0b4a38;font-weight:800;font-size:13px;border-top:3px solid #00a87c}
+.charge-table tbody tr.tot-revenus td.lbl-col{background:#c9f0e2;color:#0b4a38;font-size:13px}
+.charge-table tbody tr.tot-revenus td.neg{color:#b3121f}
+.charge-table tbody tr.tot-revenus td.tot-col{background:#0b7a5c;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #075c45}
+.charge-table tbody tr.tot-revenus td.tot-col.neg{color:#ffc9cf}
 /* separator row */
 .sep-row td{background:#1a3c6e;color:#fff;font-weight:700;padding:6px 14px;font-size:11px;letter-spacing:.5px}
 /* Aligner à gauche est indispensable : ce td s'étend sur les 15 colonnes, et
@@ -4076,12 +4098,13 @@ function _depCourantesEstimees(accId) {
   return n ? Math.round(tot / n * 100) / 100 : 0;
 }
 // Solde prévu du compte principal en fin de mois, du mois en cours à la dernière année du budget
-// Paiements fixes prévus du compte principal (charges encodées, hors virements vers/depuis le livret), par mois à venir
+// Tout ce qui doit sortir du compte principal, par mois à venir : charges encodées + virements vers le livret
+// (les retraits du livret vers le compte sont une entrée, pas une sortie ; intérêts / plus-values = sans mouvement sur le compte)
 function _chargesPrevues() {
   const now = new Date(), out = {};
   getYears().filter(y => +y >= now.getFullYear()).forEach(y => { const d = DATA[y]; if (!d) return;
     for (let m = 0; m < 12; m++) { if (+y === now.getFullYear() && m < now.getMonth()) continue;
-      let t = 0; (d.charges || []).forEach(r => { if (r.inCalc === false || (r.accountId && r.accountId !== "acc_main") || /^livret_/.test(r.cat || "")) return; t += parseFloat(r.v?.[m]) || 0; });
+      let t = 0; (d.charges || []).forEach(r => { if (r.inCalc === false || (r.accountId && r.accountId !== "acc_main") || r.cat === "livret_out" || (r.cat === "livret_in" && r.fromBank)) return; const v = parseFloat(r.v?.[m]) || 0; t += r.cat === "livret_in" ? Math.abs(v) : v; });
       out[`${y}-${String(m + 1).padStart(2, "0")}`] = Math.round(t * 100) / 100; } });
   return out;
 }
@@ -5596,9 +5619,9 @@ function renderRevSection(year) {
       </tr></thead>
       <tbody>${tbody}
         <tr class="sep-row"><td colspan="15" style="background:#2d6a4f;font-size:10px"><span class="sep-lbl">${t('row.total_revenus_sep')}</span></td></tr>
-        <tr style="background:var(--row-success);font-weight:700">
+        <tr class="tot-revenus">
           <td class="lbl-col">${t('row.total_revenus')}</td>${totRow}
-          <td class="tot-col pos" id="revtot-${year}">${fmtN(grandTot)}</td><td></td>
+          <td class="tot-col ${grandTot<0?'neg':'pos'}" id="revtot-${year}">${fmtN(grandTot)}</td><td></td>
         </tr>
       </tbody></table>
     </div>
@@ -6090,7 +6113,7 @@ function renderChargeSection(year) {
   });
 
   const mths = chgTotal(year);
-  const totRow = mths.map((v,i)=>`<td style="font-weight:800;color:#fff;font-size:13px" id="chmth-${year}-${i}">${fmtN(v)}</td>`).join('');
+  const totRow = mths.map((v,i)=>`<td id="chmth-${year}-${i}">${fmtN(v)}</td>`).join('');
   const gt = sum(mths);
   // Seconde ligne de total. Inutile de l'afficher quand elle répéterait la
   // première au centime près : sans mouvement de livret, les deux chiffres sont
@@ -6126,9 +6149,9 @@ function renderChargeSection(year) {
         <tr class="sep-row"><td colspan="15"><span class="sep-lbl">${t('row.recurring_charges')}</span></td></tr>
         ${tbody}
         <tr class="sep-row"><td colspan="15" style="background:#2c3e50"><span class="sep-lbl">${t('row.total_charges_sep')}</span></td></tr>
-        <tr style="font-weight:800;background:rgba(91,106,240,.22);color:#fff;border-top:3px solid rgba(91,106,240,.5)">
-          <td class="lbl-col" style="color:#fff;font-size:13px">${t('row.total_charges')}</td>${totRow}
-          <td class="tot-col" style="color:#a0aaff;font-size:15px;font-weight:900" id="chtot-${year}">${fmtN(gt)}</td><td></td>
+        <tr class="tot-charges">
+          <td class="lbl-col">${t('row.total_charges')}</td>${totRow}
+          <td class="tot-col" id="chtot-${year}">${fmtN(gt)}</td><td></td>
         </tr>
         ${_sortiesTr}
       </tbody></table>
@@ -12229,8 +12252,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.86';
-const SW_VERSION = 'v366';
+const APP_VERSION = '13.88';
+const SW_VERSION = 'v368';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
@@ -14137,10 +14160,26 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 // EmailJS SDK supprimé — emails via Cloudflare Worker
 const CHANGELOG = {
+  '13.88': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📜', text: 'Six versions avaient traversé l’application sans un mot : de la 13.79 à la 13.84, cette fenêtre sautait de la 13.85 directement à la 13.78. Les revenus remplis automatiquement depuis un lien, la prévision de solde envoyée à l’appli qui planifie les congés, les dépenses courantes des mois à venir enfin estimées, le pécule de vacances compté deux fois : tout cela avait été publié en silence. Les six entrées manquantes sont écrites.' },
+      { icon: '📖', text: 'Et cette fenêtre ne s’arrête plus à la dernière version. Une mise à jour en saute souvent plusieurs : elle n’en racontait qu’une et les autres passaient à la trappe, aussi complètes soient leurs notes. Tout ce qui a changé depuis votre dernière visite est maintenant déroulé, de la plus récente à la plus ancienne, un en-tête par version — huit au maximum, le reste étant annoncé d’une ligne.' }
+    ]
+  },
+  '13.87': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📤', text: 'Ce que Mon Budget annonce à l’appli qui planifie vos congés n’est plus seulement le total de vos charges, mais tout ce qui doit réellement sortir du compte : les charges encodées <b>et</b> les virements vers votre livret. Mettre 300 € de côté ne vous appauvrit pas, mais l’argent quitte le compte ce mois-là — c’est ce qui décide si le compte tient ou non.' },
+      { icon: '⚖️', text: 'Mêmes règles que la ligne « SORTIES DU COMPTE » de la 13.85 : un retrait du livret vers le compte est de l’argent qui entre et ne compte pas, et les intérêts ou plus-values ne font bouger que la valeur du placement, sans qu’un centime ne passe par le compte.' }
+    ]
+  },
   '13.86': {
     date: 'Décembre 2026',
     items: [
-      { icon: '📜', text: 'Six versions avaient traversé l’application sans un mot : de la 13.79 à la 13.84, cette fenêtre sautait de la 13.85 directement à la 13.78. Les revenus remplis automatiquement depuis un lien, la prévision de solde envoyée à l’appli qui planifie les congés, les dépenses courantes des mois à venir enfin estimées, le pécule de vacances compté deux fois : tout cela avait été publié en silence. Les six entrées manquantes sont écrites, et l’historique est complet.' }
+      { icon: '🎨', text: 'La ligne TOTAL des charges était écrite en blanc sur un fond pensé pour le thème sombre uniquement. En thème clair, cela donnait du blanc sur un lavande très pâle, à la limite de l’illisible. Chaque thème a désormais ses propres couleurs : fond lavande soutenu et texte bleu nuit en clair, bande indigo et texte très clair en sombre.' },
+      { icon: '💶', text: 'Le total annuel des charges s’affiche en blanc sur un bloc indigo plein : c’est le chiffre dominant de la section, plus affirmé que la ligne « SORTIES DU COMPTE » juste en dessous, dans les deux thèmes.' },
+      { icon: '💚', text: 'Même traitement pour la ligne « REVENU TOTAL » de la section Revenus, en vert : la colonne des libellés et celle du total imposaient leur propre fond et trouaient la ligne. Elle forme maintenant une bande continue, de janvier au total annuel.' }
     ]
   },
   '13.85': {
