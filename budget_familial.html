@@ -98,6 +98,14 @@
 [data-theme="dark"] .charge-table tbody td{border-bottom-color:var(--border);color:var(--text)}
 [data-theme="dark"] .charge-table tbody td.lbl-col{background:var(--surface)}
 [data-theme="dark"] .charge-table tbody tr:hover td.lbl-col{background:rgba(100,110,210,0.28)}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td{background:#313b6b;color:#e8ecff;font-weight:800;font-size:13px;border-top:3px solid #6b78f5}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td.lbl-col{background:#313b6b;color:#e8ecff;font-size:13px}
+[data-theme="dark"] .charge-table tbody tr.tot-charges td.tot-col{background:#4451c9;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #6b78f5}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td{background:#0f3a2c;color:#8ff0cd;font-weight:800;font-size:13px;border-top:3px solid #00a87c}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.lbl-col{background:#0f3a2c;color:#8ff0cd;font-size:13px}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.neg{color:#ff9aa4}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.tot-col{background:#0a7a5a;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #0fae80}
+[data-theme="dark"] .charge-table tbody tr.tot-revenus td.tot-col.neg{color:#ffc9cf}
 [data-theme="dark"] .cell-amt{color:var(--text)}
 [data-theme="dark"] .sep-row td{background:#1a3566}
 [data-theme="dark"] .occ-row td{background:#2a2810}
@@ -392,6 +400,20 @@ header p{font-size:12px;color:rgba(255,255,255,0.5);margin:0}
 .charge-table tbody tr.tot-sorties td{background:#e7eaf8;color:#2b3568;font-weight:700;font-size:12px}
 .charge-table tbody tr.tot-sorties td.lbl-col{background:#e7eaf8;color:#2b3568;font-size:12px}
 .charge-table tbody tr.tot-sorties td.tot-col{background:#d4daf2;color:#2b3568;font-weight:800;font-size:13px}
+/* Ligne TOTAL des charges : le chiffre dominant de la section. Ses couleurs
+   vivaient en dur dans le HTML, pensées pour le thème sombre seulement ; en
+   clair cela donnait du blanc sur un lavande très pâle. Sélecteurs assez
+   spécifiques pour battre td.lbl-col (collante, fond var(--bg)) et td.tot-col. */
+.charge-table tbody tr.tot-charges td{background:#ccd3f7;color:#1b2254;font-weight:800;font-size:13px;border-top:3px solid #4a58d8}
+.charge-table tbody tr.tot-charges td.lbl-col{background:#ccd3f7;color:#1b2254;font-size:13px}
+.charge-table tbody tr.tot-charges td.tot-col{background:#4a58d8;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #3a47bd}
+/* Ligne REVENU TOTAL : même recette, en vert. La colonne de libellé et celle du
+   total imposaient sinon leur propre fond et trouaient la ligne. */
+.charge-table tbody tr.tot-revenus td{background:#c9f0e2;color:#0b4a38;font-weight:800;font-size:13px;border-top:3px solid #00a87c}
+.charge-table tbody tr.tot-revenus td.lbl-col{background:#c9f0e2;color:#0b4a38;font-size:13px}
+.charge-table tbody tr.tot-revenus td.neg{color:#b3121f}
+.charge-table tbody tr.tot-revenus td.tot-col{background:#0b7a5c;color:#fff;font-weight:900;font-size:15px;border-left:3px solid #075c45}
+.charge-table tbody tr.tot-revenus td.tot-col.neg{color:#ffc9cf}
 /* separator row */
 .sep-row td{background:#1a3c6e;color:#fff;font-weight:700;padding:6px 14px;font-size:11px;letter-spacing:.5px}
 /* Aligner à gauche est indispensable : ce td s'étend sur les 15 colonnes, et
@@ -5596,9 +5618,9 @@ function renderRevSection(year) {
       </tr></thead>
       <tbody>${tbody}
         <tr class="sep-row"><td colspan="15" style="background:#2d6a4f;font-size:10px"><span class="sep-lbl">${t('row.total_revenus_sep')}</span></td></tr>
-        <tr style="background:var(--row-success);font-weight:700">
+        <tr class="tot-revenus">
           <td class="lbl-col">${t('row.total_revenus')}</td>${totRow}
-          <td class="tot-col pos" id="revtot-${year}">${fmtN(grandTot)}</td><td></td>
+          <td class="tot-col ${grandTot<0?'neg':'pos'}" id="revtot-${year}">${fmtN(grandTot)}</td><td></td>
         </tr>
       </tbody></table>
     </div>
@@ -6090,7 +6112,7 @@ function renderChargeSection(year) {
   });
 
   const mths = chgTotal(year);
-  const totRow = mths.map((v,i)=>`<td style="font-weight:800;color:#fff;font-size:13px" id="chmth-${year}-${i}">${fmtN(v)}</td>`).join('');
+  const totRow = mths.map((v,i)=>`<td id="chmth-${year}-${i}">${fmtN(v)}</td>`).join('');
   const gt = sum(mths);
   // Seconde ligne de total. Inutile de l'afficher quand elle répéterait la
   // première au centime près : sans mouvement de livret, les deux chiffres sont
@@ -6126,9 +6148,9 @@ function renderChargeSection(year) {
         <tr class="sep-row"><td colspan="15"><span class="sep-lbl">${t('row.recurring_charges')}</span></td></tr>
         ${tbody}
         <tr class="sep-row"><td colspan="15" style="background:#2c3e50"><span class="sep-lbl">${t('row.total_charges_sep')}</span></td></tr>
-        <tr style="font-weight:800;background:rgba(91,106,240,.22);color:#fff;border-top:3px solid rgba(91,106,240,.5)">
-          <td class="lbl-col" style="color:#fff;font-size:13px">${t('row.total_charges')}</td>${totRow}
-          <td class="tot-col" style="color:#a0aaff;font-size:15px;font-weight:900" id="chtot-${year}">${fmtN(gt)}</td><td></td>
+        <tr class="tot-charges">
+          <td class="lbl-col">${t('row.total_charges')}</td>${totRow}
+          <td class="tot-col" id="chtot-${year}">${fmtN(gt)}</td><td></td>
         </tr>
         ${_sortiesTr}
       </tbody></table>
@@ -12229,8 +12251,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.85';
-const SW_VERSION = 'v365';
+const APP_VERSION = '13.86';
+const SW_VERSION = 'v366';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
@@ -14137,6 +14159,14 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 // EmailJS SDK supprimé — emails via Cloudflare Worker
 const CHANGELOG = {
+  '13.86': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '🎨', text: 'La ligne TOTAL des charges était écrite en blanc sur un fond pensé pour le thème sombre uniquement. En thème clair, cela donnait du blanc sur un lavande très pâle, à la limite de l’illisible. Chaque thème a désormais ses propres couleurs : fond lavande soutenu et texte bleu nuit en clair, bande indigo et texte très clair en sombre.' },
+      { icon: '💶', text: 'Le total annuel des charges s’affiche en blanc sur un bloc indigo plein : c’est le chiffre dominant de la section, plus affirmé que la ligne « SORTIES DU COMPTE » juste en dessous, dans les deux thèmes.' },
+      { icon: '💚', text: 'Même traitement pour la ligne « REVENU TOTAL » de la section Revenus, en vert : la colonne des libellés et celle du total imposaient leur propre fond et trouaient la ligne. Elle forme maintenant une bande continue, de janvier au total annuel.' }
+    ]
+  },
   '13.85': {
     date: 'Décembre 2026',
     items: [
