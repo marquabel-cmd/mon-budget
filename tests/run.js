@@ -1693,6 +1693,60 @@ async function tousLesCas() {
       html.indexOf('chsort-tot-') > html.indexOf('chtot-' + AN), 'ordre invers\u00e9');
   }
 
+
+  // ── Nouveautés : toutes les versions depuis la dernière vue (13.87) ──────
+  {
+    // Six versions (13.79 à 13.84) ont été publiées sans entrée de changelog, et
+    // la fenêtre ne montrait de toute façon que la version en cours : celui qui
+    // saute trois versions n'en lisait qu'une. Les cas ci-dessous ne figent aucun
+    // numéro — ils se repèrent à partir de la version en place.
+    const vraies = Object.keys(CHANGELOG).filter(v => /^\d+\.\d+$/.test(v)).sort((a, b) => _cmpVersion(b, a));
+    const courante = APP_VERSION, idx = vraies.indexOf(courante), troisAvant = vraies[idx + 3];
+
+    check('nouveautés · les versions se comparent par nombre, pas par texte',
+      _cmpVersion('13.9', '13.78') < 0 && _cmpVersion('13.86', '13.9') > 0 && _cmpVersion('9.9', '10.0') < 0,
+      'comparaison alphabétique : 13.9 passerait après 13.78');
+
+    check('nouveautés · première visite : seulement la version en cours',
+      versionsANoter(null, courante).join() === courante, versionsANoter(null, courante).join());
+    check('nouveautés · déjà à jour : seulement la version en cours',
+      versionsANoter(courante, courante).join() === courante, versionsANoter(courante, courante).join());
+
+    const saut = versionsANoter(troisAvant, courante);
+    check('nouveautés · trois versions sautées sont toutes racontées',
+      saut.length === 3 && saut[0] === courante && saut[2] === vraies[idx + 2], saut.join(' '));
+    check('nouveautés · de la plus récente à la plus ancienne',
+      saut.every((v, i) => i === 0 || _cmpVersion(saut[i - 1], v) > 0), saut.join(' '));
+    check('nouveautés · la version déjà vue n’est pas remontrée',
+      !saut.includes(troisAvant), troisAvant);
+
+    check('nouveautés · jamais plus de huit versions d’un coup',
+      versionsANoter('0.1', courante).length === CHANGELOG_MAX, versionsANoter('0.1', courante).length);
+    check('nouveautés · une version vue illisible ne bloque pas la fenêtre',
+      versionsANoter('bidon', courante).join() === courante, versionsANoter('bidon', courante).join());
+    check('nouveautés · une version vue plus récente que l’application',
+      versionsANoter('99.01', courante).join() === courante, versionsANoter('99.01', courante).join());
+
+    // Rendu réel de la fenêtre, pour trois versions d'un coup.
+    const vueInitiale = localStorage.getItem('budget_app_version_seen');
+    localStorage.setItem('budget_app_version_seen', troisAvant);
+    showChangelog();
+    const corps = document.getElementById('changelog-items');
+    const html = corps.innerHTML, texte = corps.innerText;
+    const bandeau = document.getElementById('changelog-version').textContent;
+    document.getElementById('changelog-overlay').style.display = 'none';
+    if (vueInitiale === null) localStorage.removeItem('budget_app_version_seen');
+    else localStorage.setItem('budget_app_version_seen', vueInitiale);
+
+    check('nouveautés · un en-tête par version dans la fenêtre',
+      saut.every(v => html.includes('Version ' + v + ' — ' + CHANGELOG[v].date)), bandeau);
+    check('nouveautés · le bandeau annonce la plage couverte',
+      bandeau.includes(saut[saut.length - 1]) && bandeau.includes(courante), bandeau);
+    check('nouveautés · les nouveautés de chaque version sont bien là',
+      saut.every(v => CHANGELOG[v].items.every(it => texte.includes(it.text.replace(/<[^>]+>/g, '')))),
+      'un item manque à l’appel');
+  }
+
   DATA = sauve;
   return res;
 }

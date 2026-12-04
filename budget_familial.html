@@ -16474,23 +16474,60 @@ function applyUpdate() {
 }
 
 // ── CHANGELOG MODAL ──
+// Une mise à jour saute souvent plusieurs versions : n'afficher que la dernière
+// revient à publier les autres en silence — c'est ainsi que les nouveautés des
+// versions 13.79 à 13.84 n'ont jamais été lues. On montre donc tout ce qui a
+// changé depuis la version déjà vue. Première visite (aucune version vue) :
+// seulement la version en cours, pour ne pas dérouler six ans d'historique.
+const CHANGELOG_MAX = 8;
+function _cmpVersion(a, b) {
+  const x = String(a).split('.').map(n => parseInt(n, 10)), y = String(b).split('.').map(n => parseInt(n, 10));
+  return (x[0] - y[0]) || ((x[1] || 0) - (y[1] || 0));
+}
+function _estVersion(v) { return /^\d+\.\d+$/.test(String(v)); }
+function versionsANoter(vue, courante) {
+  courante = courante || APP_VERSION;
+  if (!CHANGELOG[courante]) return [];
+  if (!_estVersion(vue) || _cmpVersion(vue, courante) >= 0) return [courante];
+  return Object.keys(CHANGELOG)
+    .filter(v => _estVersion(v) && _cmpVersion(v, vue) > 0 && _cmpVersion(v, courante) <= 0)
+    .sort((a, b) => _cmpVersion(b, a))
+    .slice(0, CHANGELOG_MAX);
+}
 function showChangelog() {
-  const log = CHANGELOG[APP_VERSION];
-  if (!log) return;
+  const vue = localStorage.getItem('budget_app_version_seen');
+  const versions = versionsANoter(vue, APP_VERSION);
+  if (!versions.length) return;
   const overlay = document.getElementById('changelog-overlay');
   if (!overlay) return;
   const titleEl = document.getElementById('changelog-title');
   if (titleEl) titleEl.textContent = t('changelog.title');
   const closeBtnEl = document.getElementById('changelog-close-btn');
   if (closeBtnEl) closeBtnEl.textContent = t('changelog.close');
-  document.getElementById('changelog-version').textContent = 'Version ' + APP_VERSION + ' — ' + log.date;
+  const recent = CHANGELOG[versions[0]], ancienne = versions[versions.length - 1];
+  document.getElementById('changelog-version').textContent = versions.length > 1
+    ? _RL('Versions ' + ancienne + ' à ' + versions[0], 'Versions ' + ancienne + ' to ' + versions[0]) + ' — ' + recent.date
+    : 'Version ' + versions[0] + ' — ' + recent.date;
+  // Tronquée à CHANGELOG_MAX : dire combien de versions ne sont pas montrées,
+  // plutôt que de les faire disparaître sans rien dire.
+  const omises = versions.length === CHANGELOG_MAX
+    ? Object.keys(CHANGELOG).filter(v => _estVersion(v) && _cmpVersion(v, vue) > 0 && _cmpVersion(v, ancienne) < 0).length
+    : 0;
   const container = document.getElementById('changelog-items');
-  container.innerHTML = log.items.map(it =>
-    `<div style="display:flex;align-items:flex-start;gap:12px;background:rgba(255,255,255,.05);border-radius:10px;padding:11px 14px">
+  container.innerHTML = versions.map((v, i) => {
+    const log = CHANGELOG[v];
+    const entete = versions.length > 1
+      ? `<div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:rgba(255,255,255,.5);margin:${i ? '10px' : '0'} 0 -4px">Version ${v} — ${log.date}</div>`
+      : '';
+    return entete + log.items.map(it =>
+      `<div style="display:flex;align-items:flex-start;gap:12px;background:rgba(255,255,255,.05);border-radius:10px;padding:11px 14px">
       <span style="font-size:20px;flex-shrink:0;margin-top:1px">${it.icon}</span>
       <span style="font-size:13px;color:rgba(255,255,255,.85);line-height:1.5">${it.text}</span>
     </div>`
-  ).join('');
+    ).join('');
+  }).join('') + (omises
+    ? `<div style="font-size:11px;color:rgba(255,255,255,.45);text-align:center;padding-top:2px">${_RL('… et ' + omises + ' versions plus anciennes', '… and ' + omises + ' older versions')}</div>`
+    : '');
   overlay.style.display = 'flex';
 }
 function closeChangelog() {
