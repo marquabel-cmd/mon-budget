@@ -4098,12 +4098,13 @@ function _depCourantesEstimees(accId) {
   return n ? Math.round(tot / n * 100) / 100 : 0;
 }
 // Solde prévu du compte principal en fin de mois, du mois en cours à la dernière année du budget
-// Paiements fixes prévus du compte principal (charges encodées, hors virements vers/depuis le livret), par mois à venir
+// Tout ce qui doit sortir du compte principal, par mois à venir : charges encodées + virements vers le livret
+// (les retraits du livret vers le compte sont une entrée, pas une sortie ; intérêts / plus-values = sans mouvement sur le compte)
 function _chargesPrevues() {
   const now = new Date(), out = {};
   getYears().filter(y => +y >= now.getFullYear()).forEach(y => { const d = DATA[y]; if (!d) return;
     for (let m = 0; m < 12; m++) { if (+y === now.getFullYear() && m < now.getMonth()) continue;
-      let t = 0; (d.charges || []).forEach(r => { if (r.inCalc === false || (r.accountId && r.accountId !== "acc_main") || /^livret_/.test(r.cat || "")) return; t += parseFloat(r.v?.[m]) || 0; });
+      let t = 0; (d.charges || []).forEach(r => { if (r.inCalc === false || (r.accountId && r.accountId !== "acc_main") || r.cat === "livret_out" || (r.cat === "livret_in" && r.fromBank)) return; const v = parseFloat(r.v?.[m]) || 0; t += r.cat === "livret_in" ? Math.abs(v) : v; });
       out[`${y}-${String(m + 1).padStart(2, "0")}`] = Math.round(t * 100) / 100; } });
   return out;
 }
