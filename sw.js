@@ -1,4 +1,4 @@
-const CACHE = 'mon-budget-v361';
+const CACHE = 'mon-budget-v362';
 const STATIC = [
   './manifest.json',
   './icon-192.png',

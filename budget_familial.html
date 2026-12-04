@@ -5658,6 +5658,16 @@ function _revLienDoublons(data) {
     liees.forEach(({ y, r }) => { const rows = DATA[y].revenus, i = rows.indexOf(r); if (i >= 0) rows.splice(i, 1); });
     L.map[line.id] = noms[0]; fait = true;
   });
+  // Restes d'une ancienne liaison : ligne qui porte le nom de la source, plus liée, et dont chaque montant
+  // est identique à celui de la ligne aujourd'hui liée à cette source → copie en double, retirée.
+  (data.lignes || []).forEach(line => {
+    if (!line || typeof line.id !== 'string') return;
+    const def = String(line.label || line.id).slice(0, 80);
+    getYears().forEach(y => { const rows = DATA[y]?.revenus || [], lie = rows.find(r => r.src === line.id); if (!lie || lie.label === def) return;
+      const i = rows.findIndex(r => !r.src && r.label === def); if (i < 0) return;
+      const r = rows[i], n = x => parseFloat(x) || 0;
+      if (r.v.some(v => n(v)) && r.v.every((v, k) => !n(v) || Math.abs(n(v) - n(lie.v[k])) < 0.005)) { rows.splice(i, 1); fait = true; } });
+  });
   return fait;
 }
 function _revLienSuggest(line) {
@@ -12140,8 +12150,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.81';
-const SW_VERSION = 'v361';
+const APP_VERSION = '13.82';
+const SW_VERSION = 'v362';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
