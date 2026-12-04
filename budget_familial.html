@@ -5485,7 +5485,7 @@ function renderRevSection(year) {
     const isProtectedRev = r.cat === 'boite_dep' || r.cat === 'depot_banc';
     return `<tr ondragover="_onDragOver(event)" ondragleave="_onDragLeave(event)" ondrop="_onDrop(event,'${year}','revenus',${ri})"><td class="lbl-col"><div class="lbl-inner">
         <input class="cal-check cal-check-compte" type="checkbox" ${r.inCalc!==false?'checked':''} onchange="toggleRowCalc('${year}','compte',${ri},this.checked)" onclick="event.stopPropagation()">
-        <span class="lbl-stack"><input class="cell-amt" style="text-align:left;width:100%;font-weight:500;cursor:default;pointer-events:none;background:transparent;border:none;outline:none" type="text" value="${_esc(r.label)}" readonly tabindex="-1">${_endTag(r)}</span>
+        <span class="lbl-stack"><input class="cell-amt" style="text-align:left;width:100%;font-weight:500;cursor:default;pointer-events:none;background:transparent;border:none;outline:none" type="text" value="${_esc(r.label)}" readonly tabindex="-1">${_endTag(r)}${r.src?`<span class="row-end-tag" title="${_RL('Rempli automatiquement depuis un lien (Configuration)','Filled automatically from a link (Settings)')}">🔗 ${_RL('lié','linked')}</span>`:''}</span>
       </div></td>${cells}
       <td class="tot-col ${tot<0?'neg':'pos'}" id="revrow-${year}-${ri}">${fmtN(tot)}</td>
       <td style="white-space:nowrap;width:60px"><span class="drag-handle" draggable="true" title="Glisser pour déplacer" ondragstart="_onSpanDragStart(event,'${year}','revenus',${ri})" ondragend="_onDragEnd(event)">⠿</span><button class="del-btn" onclick="openEditRowModal('${year}','revenus',${ri})">✏️</button>${isProtectedRev?'':'<button class="del-btn" onclick="delRevRow(\''+year+'\','+ri+')">✕</button>'}</td></tr>`;
@@ -5559,6 +5559,209 @@ function addRevRow(year) {
 function delRevRow(year, ri) {
   const lbl = DATA[year].revenus[ri]?.label || 'ce revenu';
   confirmDelete(t('confirm.delete_row').replace('{0}', lbl), () => { DATA[year].revenus.splice(ri,1); renderYear(year); dSave(); });
+}
+
+// ── REVENUS IMPORTÉS DEPUIS UN LIEN ──
+// Une autre appli (ex. un agenda de travail) publie ses revenus mois par mois à une adresse :
+//   { app, lignes: [ { id, label, mois: { 'AAAA-MM': { m, reel } } } ] }
+// Chaque source alimente UNE ligne de revenus (r.src = id de la source). Par cellule :
+//   lv[mi] = dernière valeur importée → une cellule qui en diffère a été modifiée à la main : on n'y touche plus ;
+//   lr[mi] = déjà importée comme « reçue » → la case reçu n'est cochée qu'une fois (un décochage manuel tient).
+// Ces champs sont des tableaux de 12 : la fusion trois voies de la synchro les traite cellule par cellule.
+// Configuration (synchronisée) : DATA._revLien = { url, map: { idSource: libellé | '' (ignorée) }, pause }.
+// Avant chaque import qui change quelque chose : copie des revenus concernés (sur cet appareil) → « Annuler le dernier import ».
+const _RL = (fr, en) => _lang === 'en' ? en : fr;
+const _revLienKey = k => 'mbudget_revlien_' + k + '_' + (CURRENT_USER_ID || '');
+let _revLienBusy = false, _revLienLastTry = 0;
+function _revLienState() { try { return JSON.parse(localStorage.getItem(_revLienKey('etat')) || '{}') || {}; } catch (e) { return {}; } }
+function _revLienSetState(o) { try { _safeSetItem(_revLienKey('etat'), JSON.stringify({ ..._revLienState(), ...o })); } catch (e) {} }
+async function _revLienFetch(url) {
+  if (!/^https:\/\/|^http:\/\/localhost[:/]/i.test(url || '')) throw new Error(_RL('adresse invalide (https:// attendu)', 'invalid address (https:// expected)'));
+  let r;
+  try { r = await fetch(url, { cache: 'no-store', credentials: 'omit' }); }
+  catch (e) { throw new Error(_RL('pas de connexion ou adresse injoignable', 'offline or address unreachable')); }
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((j && j.erreur) || ('HTTP ' + r.status));
+  if (!j || !Array.isArray(j.lignes)) throw new Error(_RL('format de données inconnu', 'unknown data format'));
+  return j;
+}
+// Ligne existante qui correspond probablement à la source (première année qui en a une)
+function _revLienSuggest(line) {
+  const id = String(line.id || ''), lab = String(line.label || '');
+  const pats = [[/salaire/i, /salaire|salary|traitement|paie/i], [/pecule|p[ée]cule/i, /p[ée]cule|vacances/i], [/prime$|fin-?d/i, /prime.*(fin|ann[ée]e)|13/i],
+    [/anciennet/i, /anciennet/i], [/cheque|ch[eè]que|repas/i, /ch[eè]que|repas|meal/i], [/flexi/i, /flexi/i]];
+  const p = pats.find(([a]) => a.test(id) || a.test(lab));
+  const ys = getYears().slice().reverse();
+  for (const y of ys) {
+    const rows = DATA[y]?.revenus || [];
+    const linked = rows.find(r => r.src === id); if (linked) return linked.label;
+    const exact = rows.find(r => !r.src && r.label === lab); if (exact) return exact.label;
+    if (p) { const m = rows.filter(r => !r.src && p[1].test(r.label || '')); if (m.length === 1) return m[0].label; }
+  }
+  return null;
+}
+// Applique les données ; renvoie { changed, kept, years }
+function _revLienApply(data, opts) {
+  const L = DATA._revLien; if (!L) return { changed: 0, kept: 0, years: [] };
+  const map = L.map || {}, before = {}, eq = (a, b) => Math.abs(a - b) < 0.005;
+  let changed = 0, kept = 0, meta = false;
+  (data.lignes || []).forEach(line => {
+    if (!line || typeof line.id !== 'string' || !line.mois || typeof line.mois !== 'object') return;
+    const target = map[line.id] !== undefined ? map[line.id] : String(line.label || line.id).slice(0, 80);
+    if (target === '') return; // source ignorée
+    Object.keys(line.mois).sort().forEach(M => {
+      const x = line.mois[M];
+      if (!/^\d{4}-\d\d$/.test(M)) return;
+      const y = M.slice(0, 4), mi = +M.slice(5) - 1, m = Math.round((+x?.m || 0) * 100) / 100, reel = !!x?.reel;
+      if (!DATA[y] || !Array.isArray(DATA[y].revenus) || mi < 0 || mi > 11 || !isFinite(m)) return; // jamais de nouvelle année
+      const rows = DATA[y].revenus;
+      if (!before[y]) before[y] = JSON.parse(JSON.stringify(rows));
+      let row = rows.find(r => r.src === line.id) || rows.find(r => !r.src && r.label === target);
+      if (!row) { row = { label: target, v: Array(12).fill(0), paid: Array(12).fill(true), inCalc: true }; rows.push(row); meta = true; }
+      if (row.src !== line.id) { row.src = line.id; meta = true; }
+      if (!Array.isArray(row.lv) || row.lv.length !== 12) { row.lv = Array(12).fill(null); meta = true; }
+      if (!Array.isArray(row.lr) || row.lr.length !== 12) { row.lr = Array(12).fill(false); meta = true; }
+      if (!Array.isArray(row.paid)) row.paid = Array(12).fill(true);
+      const cur = parseFloat(row.v[mi]) || 0, lv = row.lv[mi];
+      // Modifiée à la main : différente de la dernière valeur importée ; au premier import, un montant déjà « reçu » et différent est gardé
+      const manuel = lv == null ? (!opts?.ecraser && cur !== 0 && row.paid[mi] && !eq(cur, m)) : !eq(cur, lv);
+      if (manuel) { kept++; return; }
+      let ch = false;
+      if (!eq(cur, m)) {
+        row.v[mi] = m; ch = true;
+        if (lv == null && row.paid[mi] !== reel) row.paid[mi] = reel; // première fois : reçu seulement si réellement versé
+      }
+      if (reel && !row.lr[mi] && !row.paid[mi]) { row.paid[mi] = true; ch = true; } // vient d'être versé
+      if (row.lv[mi] !== m) { row.lv[mi] = m; meta = true; }
+      if (row.lr[mi] !== reel) { row.lr[mi] = reel; meta = true; }
+      if (ch) changed++;
+    });
+  });
+  if (changed > 0) _safeSetItem(_revLienKey('annuler'), JSON.stringify({ t: Date.now(), n: changed, years: before }));
+  return { changed, kept, years: Object.keys(before), dirty: changed > 0 || meta };
+}
+async function revLienImport(manuel, opts) {
+  const L = DATA?._revLien;
+  if (!L?.url || _revLienBusy) return;
+  if (L.pause && !manuel) return;
+  _revLienBusy = true; _revLienLastTry = Date.now();
+  try {
+    const data = await _revLienFetch(L.url);
+    if (DATA._revLien !== L) return; // détaché pendant le chargement
+    if (manuel && L.pause) delete L.pause;
+    const r = _revLienApply(data, opts);
+    _revLienSetState({ last: new Date().toISOString(), err: '', app: String(data.app || '').slice(0, 60), n: r.changed, kept: r.kept });
+    if (r.dirty || manuel) { r.years.forEach(y => renderYear(y)); dSave(); }
+    if (r.changed > 0) showToast(_RL(`🔗 Revenus mis à jour : ${r.changed} montant(s)`, `🔗 Income updated: ${r.changed} amount(s)`));
+    else if (manuel) showToast(_RL('🔗 Revenus déjà à jour', '🔗 Income already up to date'));
+  } catch (e) {
+    _revLienSetState({ err: String(e.message || e).slice(0, 160), errAt: new Date().toISOString() });
+    if (manuel) showToast('⚠️ ' + (e.message || e));
+  } finally {
+    _revLienBusy = false;
+    if (document.getElementById('revlien-card')) renderConfigTab();
+  }
+}
+// Import automatique : à l'ouverture (après la synchro de démarrage), puis toutes les 30 min et au retour sur l'appli
+function _revLienAuto() {
+  if (!DATA?._revLien?.url || DATA._revLien.pause || _revLienBusy || _pullInProgress) return;
+  if (typeof _hasYearData === 'function' && !_hasYearData(DATA)) return;
+  if (Date.now() - _revLienLastTry < 30 * 60 * 1000) return;
+  if (window._cloudStatusNow === 'syncing') return;
+  revLienImport(false);
+}
+setTimeout(() => { _revLienAuto(); setInterval(_revLienAuto, 60 * 1000); }, 15000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(_revLienAuto, 5000); });
+
+function _revLienModal(html) {
+  let o = document.getElementById('revlien-modal');
+  if (!o) { o = document.createElement('div'); o.id = 'revlien-modal'; o.className = 'modal-overlay'; o.onclick = e => { if (e.target === o) o.classList.remove('open'); }; document.body.appendChild(o); }
+  o.innerHTML = `<div class="modal-box" style="max-width:560px;width:calc(100% - 32px);max-height:88vh;overflow:auto">${html}</div>`;
+  o.classList.add('open');
+  return o;
+}
+function _revLienClose() { document.getElementById('revlien-modal')?.classList.remove('open'); }
+// Étape « quelle ligne pour quelle source ? » (création de la liaison ou modification)
+async function revLienConfigurer(url) {
+  url = String(url || document.getElementById('revlien-url')?.value || DATA._revLien?.url || '').trim();
+  if (!url) return showToast(_RL('Colle d’abord le lien', 'Paste the link first'));
+  showToast(_RL('🔗 Lecture du lien…', '🔗 Reading the link…'));
+  let data;
+  try { data = await _revLienFetch(url); } catch (e) { return showToast('⚠️ ' + (e.message || e)); }
+  const lignes = data.lignes.filter(l => l && typeof l.id === 'string' && l.mois);
+  if (!lignes.length) return showToast(_RL('Ce lien ne contient encore aucun revenu', 'This link has no income yet'));
+  const yr = getYears().slice(-1)[0], labels = [...new Set(getYears().flatMap(y => (DATA[y].revenus || []).map(r => r.label)))];
+  const map = DATA._revLien?.map || {};
+  const rowsHtml = lignes.map((l, i) => {
+    const cur = map[l.id] !== undefined ? map[l.id] : (_revLienSuggest(l) ?? String(l.label || l.id));
+    const tot = Object.entries(l.mois).filter(([M]) => M.startsWith(yr)).reduce((s, [, x]) => s + (+x?.m || 0), 0);
+    const opts = [`<option value="__new">➕ ${_RL('Nouvelle ligne', 'New row')} « ${_esc(l.label || l.id)} »</option>`,
+      ...labels.map(lb => `<option value="${_esc(lb)}"${lb === cur ? ' selected' : ''}>${_esc(lb)}</option>`),
+      `<option value=""${cur === '' ? ' selected' : ''}>🚫 ${_RL('Ne pas importer', 'Do not import')}</option>`].join('');
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="font-size:13px;font-weight:600">${_esc(l.label || l.id)} <span style="font-weight:400;color:var(--gray);font-size:11px">${tot ? `${yr} : ${fmt(tot)}` : ''}</span></div>
+      <select data-rl="${i}" style="width:100%;margin-top:4px;padding:6px 8px;border:1px solid var(--border);border-radius:7px;background:var(--surface-alt);color:var(--text);font-size:13px">${opts}</select></div>`;
+  }).join('');
+  _revLienModal(`<h3>🔗 ${_RL('Revenus de', 'Income from')} ${_esc(data.app || _RL('l’autre appli', 'the other app'))}</h3>
+    <p style="font-size:12px;color:var(--gray);margin:0 0 6px">${_RL('Choisis la ligne de revenus qui reçoit chaque montant. Les montants estimés sont remplacés par le réel une fois versé, et « reçu » se coche tout seul. Un montant que tu modifies à la main n’est plus jamais touché.', 'Choose the income row for each amount. Estimates are replaced by the real amount once paid, and “received” is ticked automatically. An amount you edit by hand is never touched again.')}</p>
+    ${rowsHtml}
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-top:10px;cursor:pointer"><input type="checkbox" id="revlien-ecraser" style="margin-top:2px">
+      <span>${_RL('Remplacer aussi les montants déjà encodés et cochés « reçu » par les montants de la source (sinon ils sont gardés tels quels)', 'Also replace amounts already entered and ticked “received” with the source amounts (otherwise they are kept as they are)')}</span></label>
+    <p style="font-size:11px;color:var(--gray);margin:10px 0 0">${_RL('Seules les années déjà créées dans ton budget sont remplies. Une copie est faite avant chaque import : « Annuler le dernier import » la remet.', 'Only years already in your budget are filled. A copy is kept before each import: “Undo last import” restores it.')}</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      <button class="btn" style="background:transparent;color:var(--text);border:1px solid var(--border)" onclick="_revLienClose()">${_RL('Annuler', 'Cancel')}</button>
+      <button class="btn btn-save" id="revlien-ok">${_RL('Lier et importer', 'Link and import')}</button></div>`);
+  document.getElementById('revlien-ok').onclick = () => {
+    const nmap = {};
+    document.querySelectorAll('#revlien-modal select[data-rl]').forEach(s => { const l = lignes[+s.dataset.rl]; nmap[l.id] = s.value === '__new' ? String(l.label || l.id).slice(0, 80) : s.value; });
+    // Une ligne liée qui change de cible n'est plus liée à cette source
+    getYears().forEach(y => (DATA[y].revenus || []).forEach(r => { if (r.src && nmap[r.src] !== undefined && nmap[r.src] !== r.label) { delete r.src; delete r.lv; delete r.lr; } }));
+    DATA._revLien = { url, map: nmap };
+    const ecraser = !!document.getElementById('revlien-ecraser')?.checked;
+    _revLienClose(); _revLienLastTry = 0;
+    revLienImport(true, { ecraser });
+  };
+}
+function revLienAnnuler() {
+  let u = null; try { u = JSON.parse(localStorage.getItem(_revLienKey('annuler')) || 'null'); } catch (e) {}
+  if (!u?.years) return showToast(_RL('Aucun import à annuler sur cet appareil', 'No import to undo on this device'));
+  const d = new Date(u.t).toLocaleString(_lang === 'en' ? 'en-GB' : 'fr-BE', { dateStyle: 'short', timeStyle: 'short' });
+  confirmDelete(_RL(`Remettre les revenus comme avant l’import du ${d} (${u.n} montant(s)) ? L’import automatique sera mis en pause.`, `Restore income as before the import of ${d} (${u.n} amount(s))? Automatic import will be paused.`), () => {
+    Object.entries(u.years).forEach(([y, rows]) => { if (DATA[y] && Array.isArray(rows)) { DATA[y].revenus = rows; renderYear(y); } });
+    if (DATA._revLien) DATA._revLien.pause = true;
+    localStorage.removeItem(_revLienKey('annuler'));
+    dSave(); renderConfigTab(); showToast(_RL('↩️ Import annulé — import automatique en pause', '↩️ Import undone — automatic import paused'));
+  });
+}
+function revLienDetacher() {
+  confirmDelete(_RL('Détacher la liaison ? Les montants déjà importés restent dans ton budget, mais ne seront plus mis à jour.', 'Unlink? Amounts already imported stay in your budget but will no longer be updated.'), () => {
+    delete DATA._revLien;
+    getYears().forEach(y => (DATA[y].revenus || []).forEach(r => { delete r.src; delete r.lv; delete r.lr; }));
+    localStorage.removeItem(_revLienKey('annuler')); localStorage.removeItem(_revLienKey('etat'));
+    dSave(); getYears().forEach(y => renderYear(y)); renderConfigTab(); showToast(_RL('🔗 Liaison détachée', '🔗 Unlinked'));
+  });
+}
+function _revLienCard() {
+  const L = DATA?._revLien, st = _revLienState(), when = s => s ? new Date(s).toLocaleString(_lang === 'en' ? 'en-GB' : 'fr-BE', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+  const btn = (fn, txt, sty) => `<button class="btn" style="${sty || 'background:transparent;color:var(--text);border:1px solid var(--border)'}" onclick="${fn}">${txt}</button>`;
+  if (!L) return `<div class="config-card" id="revlien-card" style="margin-top:14px"><h3>🔗 ${_RL('Revenus depuis un lien', 'Income from a link')}</h3>
+    <p style="font-size:12px;color:var(--gray);margin:0 0 8px">${_RL('Une autre appli (par ex. ton agenda de travail) peut remplir tes revenus toute seule : estimation à l’avance, puis montant réel et « reçu » coché une fois versé.', 'Another app (e.g. your work agenda) can fill your income automatically: an estimate in advance, then the real amount with “received” ticked once paid.')}</p>
+    <input id="revlien-url" type="url" placeholder="https://…" style="width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--surface-alt);color:var(--text);font-size:12px;margin-bottom:8px">
+    <button class="btn btn-save" onclick="revLienConfigurer()">${_RL('Lier', 'Link')}</button></div>`;
+  const nb = getYears().reduce((s, y) => s + (DATA[y].revenus || []).filter(r => r.src).length, 0), u = !!localStorage.getItem(_revLienKey('annuler'));
+  let host = ''; try { host = new URL(L.url).host; } catch (e) {}
+  return `<div class="config-card" id="revlien-card" style="margin-top:14px"><h3>🔗 ${_RL('Revenus depuis un lien', 'Income from a link')}</h3>
+    <div style="font-size:12px;line-height:1.6;margin-bottom:8px">
+      ${_RL('Source', 'Source')} : <b>${_esc(st.app || host)}</b>${st.app && host ? ` <span style="color:var(--gray)">(${_esc(host)})</span>` : ''}<br>
+      ${_RL('Lignes liées', 'Linked rows')} : <b>${nb}</b> · ${_RL('dernier import', 'last import')} : <b>${when(st.last)}</b>${st.kept ? ` · ${st.kept} ${_RL('montant(s) modifié(s) à la main, gardé(s)', 'hand-edited amount(s) kept')}` : ''}
+      ${L.pause ? `<br><span style="color:#c07800;font-weight:600">⏸ ${_RL('Import automatique en pause', 'Automatic import paused')}</span>` : ''}
+      ${st.err && (!st.last || st.errAt > st.last) ? `<br><span style="color:var(--red)">⚠️ ${_esc(st.err)} (${when(st.errAt)})</span>` : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${btn('revLienImport(true)', L.pause ? '▶️ ' + _RL('Reprendre et importer', 'Resume and import') : '🔄 ' + _RL('Importer maintenant', 'Import now'), 'background:var(--blue-light);color:var(--blue);border:1px solid var(--blue)')}
+      ${btn('revLienConfigurer()', '✏️ ' + _RL('Choisir les lignes', 'Choose rows'))}
+      ${u ? btn('revLienAnnuler()', '↩️ ' + _RL('Annuler le dernier import', 'Undo last import')) : ''}
+      ${btn('revLienDetacher()', '✕ ' + _RL('Détacher la liaison', 'Unlink'), 'background:transparent;color:var(--red);border:1px solid var(--red)')}
+    </div></div>`;
 }
 // Après un déplacement de ligne, répercuter le nouvel ordre sur les années
 // suivantes déjà créées. Un déplacement est purement cosmétique — aucun montant,
@@ -8433,6 +8636,7 @@ function cloudApiUrl() {
   return LICENSE_DB.replace(/\/+$/,'') + '/user-data/' + key + '/budget.json';
 }
 function setCloudStatus(s, errMsg) {
+  window._cloudStatusNow = s;
   const el = document.getElementById('cloud-status');
   if (!el) return;
   if (errMsg) _lastSyncError = errMsg;
@@ -10776,6 +10980,7 @@ function renderConfigTab() {
           </div>
         </details>
       </div>
+      ${_revLienCard()}
       <div class="config-card"><h3>${t('settings.data')}</h3>
         <div style="font-size:11px;color:var(--gray);margin-bottom:8px;padding:6px 10px;background:var(--surface-alt);border-radius:6px;border:1px solid var(--border)">
           📱 Version <b>${APP_VERSION}</b> — SW <b>${SW_VERSION}</b>
@@ -11827,8 +12032,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.78';
-const SW_VERSION = 'v358';
+const APP_VERSION = '13.79';
+const SW_VERSION = 'v359';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
