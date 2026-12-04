@@ -4069,6 +4069,15 @@ function _depCourantesEstimees(accId) {
   return n ? Math.round(tot / n * 100) / 100 : 0;
 }
 // Solde prévu du compte principal en fin de mois, du mois en cours à la dernière année du budget
+// Paiements fixes prévus du compte principal (charges encodées, hors virements vers/depuis le livret), par mois à venir
+function _chargesPrevues() {
+  const now = new Date(), out = {};
+  getYears().filter(y => +y >= now.getFullYear()).forEach(y => { const d = DATA[y]; if (!d) return;
+    for (let m = 0; m < 12; m++) { if (+y === now.getFullYear() && m < now.getMonth()) continue;
+      let t = 0; (d.charges || []).forEach(r => { if (r.inCalc === false || (r.accountId && r.accountId !== "acc_main") || /^livret_/.test(r.cat || "")) return; t += parseFloat(r.v?.[m]) || 0; });
+      out[`${y}-${String(m + 1).padStart(2, "0")}`] = Math.round(t * 100) / 100; } });
+  return out;
+}
 function _previsionSoldes() {
   const now = new Date(), out = {};
   getYears().filter(y => +y >= now.getFullYear()).forEach(y => _tresorerieProjetee(y, 'acc_main').forEach(p => {
@@ -5755,8 +5764,8 @@ async function _revLienEnvoyerPrevision(data, force) {
   let ok = false; try { ok = new URL(data.retour).origin === new URL(L.url).origin; } catch (e) {}
   if (!ok) return;
   const mois = _previsionSoldes(); if (!Object.keys(mois).length) return;
-  const corps = JSON.stringify({ app: 'Mon Budget', maj: new Date().toISOString(), dep: _depCourantesEstimees('acc_main'), mois });
-  const sig = JSON.stringify([mois, _depCourantesEstimees('acc_main')]), st = _revLienState();
+  const corps = JSON.stringify({ app: 'Mon Budget', maj: new Date().toISOString(), dep: _depCourantesEstimees('acc_main'), mois, chg: _chargesPrevues() });
+  const sig = JSON.stringify([mois, _depCourantesEstimees('acc_main'), _chargesPrevues()]), st = _revLienState();
   if (!force && st.envoiSig === sig && Date.now() - new Date(st.envoi || 0).getTime() < 6 * 3600 * 1000) return;
   try {
     const r = await fetch(data.retour, { method: 'POST', body: corps, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit' });
@@ -12171,8 +12180,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.83';
-const SW_VERSION = 'v363';
+const APP_VERSION = '13.84';
+const SW_VERSION = 'v364';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
