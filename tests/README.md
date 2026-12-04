@@ -28,6 +28,7 @@ Les régressions testées sont celles qui ont réellement atteint l'utilisateur 
 | `switchTab` | Redessin d'un onglet d'année à l'arrivée |
 | Flèches du filtre Transactions | Déplacement mois/année, passage à l'année voisine, flèches grisées aux bords |
 | Coffre des sauvegardes | Aller-retour IndexedDB, migration depuis localStorage, purge, capture avant remplacement cloud, repli |
+| `sortiesCompteTotal` | Versements comptés, retraits et lignes `fromBank` exclus, seconde ligne masquée quand elle répéterait le TOTAL |
 
 ## Ajouter un test
 

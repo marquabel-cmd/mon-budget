@@ -744,8 +744,11 @@ async function tousLesCas() {
 
     let s = _tresorerieProjetee(AN, 'acc_main');
     check('trésorerie · douze points, un par mois', s.length === 12, s.length);
-    check('trésorerie · les mois révolus sont marqués réels',
-      s.filter(p => p.reel).length === moisNow + 1, s.filter(p => p.reel).length);
+    // Depuis la 13.81, le mois en cours n'est PAS réel : ce qui n'y est pas encore
+    // coché (salaire, factures de fin de mois) arrivera quand même d'ici le 31.
+    // Seuls les mois révolus le sont, soit moisNow points.
+    check('trésorerie · les mois révolus sont marqués réels, pas le mois en cours',
+      s.filter(p => p.reel).length === moisNow, s.filter(p => p.reel).length);
 
     // LA propriété essentielle : au mois en cours, la courbe vaut le solde affiché
     const auMoisCourant = s[moisNow].solde;
@@ -1614,6 +1617,80 @@ async function tousLesCas() {
 
     document.getElementById('quick-add-overlay').style.display = 'none';
     _qaEditTxId = null;
+  }
+
+  // ── Sorties du compte : second total de la section Charges (13.85) ────
+  {
+    const AN = '2031';
+    const douze = x => Array(12).fill(x);
+    const chg = (label, cat, v, extra) => ({ label, cat, v, paid: douze(true), ...(extra || {}) });
+    const jan = x => { const a = douze(0); a[0] = x; return a; };
+
+    // Le cas de l'utilisateur : des charges ordinaires + deux ordres permanents
+    // vers des placements. Le TOTAL ignore les seconds, SORTIES DU COMPTE non.
+    DATA = { [AN]: annee() };
+    DATA[AN].charges = [
+      chg('Logement', 'fixed', jan(972.63)),
+      chg('Assurance SRD emprunt', 'fixed', jan(90.84)),
+      chg('Livret ordre permanent', 'livret_in', jan(300)),
+      chg('Ordre permanent \u2192 ing easy invest', 'livret_in', jan(50), { livretId: 'liv_invest' })
+    ];
+    check('sorties \u00b7 le TOTAL laisse les virements de c\u00f4t\u00e9',
+      Math.abs(chgTotal(AN)[0] - 1063.47) < 0.005, chgTotal(AN)[0]);
+    check('sorties \u00b7 les virements vers un livret sortent bien du compte',
+      Math.abs(sortiesCompteTotal(AN)[0] - 1413.47) < 0.005, sortiesCompteTotal(AN)[0]);
+
+    // Un retrait Livret \u2192 compte est de l'argent qui ENTRE : ni compt\u00e9, ni d\u00e9duit.
+    DATA[AN].charges.push(chg('Retrait Livret\u2192compte', 'livret_out', jan(200)));
+    check('sorties \u00b7 un retrait vers le compte n\u2019est pas une sortie',
+      Math.abs(sortiesCompteTotal(AN)[0] - 1413.47) < 0.005, sortiesCompteTotal(AN)[0]);
+
+    // Int\u00e9r\u00eats et plus-value : la valeur du placement bouge, le compte ne voit rien.
+    DATA[AN].charges.push(chg('\ud83d\udcb0 Int\u00e9r\u00eats', 'livret_in', jan(37), { fromBank: true }));
+    DATA[AN].charges.push(chg('Plus-value', 'livret_in', jan(120), { fromBank: true }));
+    DATA[AN].charges.push(chg('Moins-value', 'livret_out', jan(80), { fromBank: true }));
+    check('sorties \u00b7 int\u00e9r\u00eats, plus-value et moins-value rest\u00e9s hors du compte',
+      Math.abs(sortiesCompteTotal(AN)[0] - 1413.47) < 0.005, sortiesCompteTotal(AN)[0]);
+
+    // Les charges occasionnelles comptent comme les autres
+    DATA[AN].charges.push(chg('Pr\u00eat voiture', 'occasional', jan(208.39)));
+    check('sorties \u00b7 une charge occasionnelle sort aussi du compte',
+      Math.abs(sortiesCompteTotal(AN)[0] - 1621.86) < 0.005, sortiesCompteTotal(AN)[0]);
+
+    // M\u00eame convention de signe que computeCompte : un versement est une sortie,
+    // quel que soit le signe saisi (l'interface les force en positif, pas l'import).
+    DATA[AN].charges = [chg('Versement', 'livret_in', jan(-75))];
+    check('sorties \u00b7 un versement n\u00e9gatif compte en valeur absolue',
+      Math.abs(sortiesCompteTotal(AN)[0] - 75) < 0.005, sortiesCompteTotal(AN)[0]);
+
+    // Le total annuel, pas seulement janvier
+    DATA[AN].charges = [chg('Loyer', 'fixed', douze(100)), chg('\u00c9pargne', 'livret_in', douze(50))];
+    check('sorties \u00b7 le cumul annuel suit les douze mois',
+      Math.abs(sum(sortiesCompteTotal(AN)) - 1800) < 0.005, sum(sortiesCompteTotal(AN)));
+
+    // Une ann\u00e9e inexistante ne fait pas tomber le rendu
+    check('sorties \u00b7 une ann\u00e9e absente renvoie douze z\u00e9ros',
+      sortiesCompteTotal('1999').length === 12 && sum(sortiesCompteTotal('1999')) === 0,
+      sortiesCompteTotal('1999'));
+
+    // \u2500 Affichage \u2500
+    // Sans mouvement de livret, les deux totaux seraient identiques : la seconde
+    // ligne n'apporterait rien et n'est pas rendue.
+    DATA[AN].charges = [chg('Loyer', 'fixed', douze(100))];
+    check('sorties \u00b7 pas de seconde ligne quand elle r\u00e9p\u00e8terait le TOTAL',
+      !renderChargeSection(AN).includes('chsort-tot-'), 'ligne affich\u00e9e \u00e0 tort');
+
+    DATA[AN].charges.push(chg('\u00c9pargne', 'livret_in', douze(50)));
+    const html = renderChargeSection(AN);
+    check('sorties \u00b7 la seconde ligne appara\u00eet d\u00e8s qu\u2019il y a un virement',
+      html.includes('chsort-tot-' + AN), 'ligne manquante');
+    check('sorties \u00b7 elle porte un libell\u00e9, pas une cl\u00e9 de traduction brute',
+      html.includes('SORTIES DU COMPTE'), 'libell\u00e9 absent');
+    check('sorties \u00b7 elle a bien douze cellules mensuelles',
+      (html.match(new RegExp('id="chsort-' + AN + '-\\d+"', 'g')) || []).length === 12,
+      (html.match(new RegExp('id="chsort-' + AN + '-\\d+"', 'g')) || []).length);
+    check('sorties \u00b7 elle se place apr\u00e8s le TOTAL, pas avant',
+      html.indexOf('chsort-tot-') > html.indexOf('chtot-' + AN), 'ordre invers\u00e9');
   }
 
   DATA = sauve;

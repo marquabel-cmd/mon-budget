@@ -92,6 +92,9 @@
 [data-theme="dark"] .charge-table thead th.lbl-col{background:var(--surface-alt)}
 [data-theme="dark"] .charge-table thead th.tot-col{background:#263050;color:#90caf9 !important}
 [data-theme="dark"] .charge-table tbody tr:hover td{background:rgba(100,110,210,0.28)}
+[data-theme="dark"] .charge-table tbody tr.tot-sorties td{background:#232a44;color:#c7cfff}
+[data-theme="dark"] .charge-table tbody tr.tot-sorties td.lbl-col{background:#232a44;color:#c7cfff}
+[data-theme="dark"] .charge-table tbody tr.tot-sorties td.tot-col{background:#1c2238;color:#a9b6ff}
 [data-theme="dark"] .charge-table tbody td{border-bottom-color:var(--border);color:var(--text)}
 [data-theme="dark"] .charge-table tbody td.lbl-col{background:var(--surface)}
 [data-theme="dark"] .charge-table tbody tr:hover td.lbl-col{background:rgba(100,110,210,0.28)}
@@ -385,6 +388,10 @@ header p{font-size:12px;color:rgba(255,255,255,0.5);margin:0}
 .charge-table tbody td.lbl-col{text-align:left;padding-left:14px;font-weight:500;min-width:205px;position:sticky;left:0;z-index:2;background:var(--bg);box-shadow:2px 0 4px rgba(0,0,0,.06)}
 .charge-table tbody tr:hover td.lbl-col{background:rgba(91,106,240,0.09)}
 .charge-table tbody td.tot-col{font-weight:800;background:#dde3eb;min-width:95px;font-size:13px;border-left:3px solid #b0bec5;color:#1a252f}
+/* Seconde ligne de total : « ce qui sort réellement du compte ». */
+.charge-table tbody tr.tot-sorties td{background:#e7eaf8;color:#2b3568;font-weight:700;font-size:12px}
+.charge-table tbody tr.tot-sorties td.lbl-col{background:#e7eaf8;color:#2b3568;font-size:12px}
+.charge-table tbody tr.tot-sorties td.tot-col{background:#d4daf2;color:#2b3568;font-weight:800;font-size:13px}
 /* separator row */
 .sep-row td{background:#1a3c6e;color:#fff;font-weight:700;padding:6px 14px;font-size:11px;letter-spacing:.5px}
 /* Aligner à gauche est indispensable : ce td s'étend sur les 15 colonnes, et
@@ -4386,6 +4393,31 @@ function chgTotal(year) {
   });
   return t;
 }
+// « Ce qui sort du compte » — question distincte de celle que pose la ligne
+// TOTAL. chgTotal() mesure le poids des charges et laisse donc de côté les
+// virements vers un livret : mettre 300 € de côté n'appauvrit personne. Mais
+// l'argent quitte bel et bien le compte courant ce mois-là, et c'est le chiffre
+// qu'on cherche devant son relevé bancaire.
+//
+// Comptés   : toutes les charges ordinaires + les versements vers un livret.
+// Exclus    : les retraits Livret → compte (de l'argent qui entre, pas qui sort)
+//             et les lignes `fromBank` — intérêts, plus-value, moins-value — qui
+//             font bouger la valeur du placement sans qu'un centime ne passe par
+//             le compte.
+// Mêmes règles de signe que computeCompte(), pour que les deux ne divergent pas.
+function sortiesCompteTotal(year) {
+  const t = Array(12).fill(0);
+  (DATA[year]?.charges || []).forEach(r => {
+    if (r.cat === 'livret_out') return;
+    if (r.cat === 'livret_in') {
+      if (r.fromBank) return;
+      r.v.forEach((v, i) => t[i] += Math.abs(parseFloat(v) || 0));
+      return;
+    }
+    r.v.forEach((v, i) => t[i] += parseFloat(v) || 0);
+  });
+  return t;
+}
 function varTotal(year, cat) {
   const t = Array(12).fill(0);
   DATA[year].vars[cat].forEach(tx => { t[tx.month] += parseFloat(tx.amount)||0; });
@@ -6060,6 +6092,16 @@ function renderChargeSection(year) {
   const mths = chgTotal(year);
   const totRow = mths.map((v,i)=>`<td style="font-weight:800;color:#fff;font-size:13px" id="chmth-${year}-${i}">${fmtN(v)}</td>`).join('');
   const gt = sum(mths);
+  // Seconde ligne de total. Inutile de l'afficher quand elle répéterait la
+  // première au centime près : sans mouvement de livret, les deux chiffres sont
+  // le même, et deux lignes identiques n'informent de rien.
+  const _sorties = sortiesCompteTotal(year);
+  const _afficheSorties = _sorties.some((v,i) => Math.abs(v - mths[i]) > 0.005);
+  const _sortiesRow = _sorties.map((v,i)=>`<td id="chsort-${year}-${i}">${fmtN(v)}</td>`).join('');
+  const _sortiesTr = !_afficheSorties ? '' : `<tr class="tot-sorties">
+          <td class="lbl-col" title="${_esc(t('row.total_sorties_tip'))}">${t('row.total_sorties')}</td>${_sortiesRow}
+          <td class="tot-col" id="chsort-tot-${year}">${fmtN(sum(_sorties))}</td><td></td>
+        </tr>`;
 
   return `<div class="section-card collapsed" data-section="charges">
     <div class="section-header" onclick="toggleSection(this)">
@@ -6088,6 +6130,7 @@ function renderChargeSection(year) {
           <td class="lbl-col" style="color:#fff;font-size:13px">${t('row.total_charges')}</td>${totRow}
           <td class="tot-col" style="color:#a0aaff;font-size:15px;font-weight:900" id="chtot-${year}">${fmtN(gt)}</td><td></td>
         </tr>
+        ${_sortiesTr}
       </tbody></table>
     </div>
   </div>`;
@@ -6136,6 +6179,12 @@ function refreshChargeTotals(year) {
   const gt = sum(mths);
   const el = document.getElementById(`chtot-${year}`); if(el) el.textContent = fmtN(gt);
   const b = document.getElementById(`chg-badge-${year}`); if(b) b.textContent = fmt(gt);
+  // La ligne « sorties du compte » n'existe pas toujours dans le DOM : absente,
+  // on ne touche à rien. Elle apparaît au prochain rendu complet si un mouvement
+  // de livret vient d'être saisi.
+  const _sorties = sortiesCompteTotal(year);
+  _sorties.forEach((v,i) => { const c=document.getElementById(`chsort-${year}-${i}`); if(c) c.textContent = fmtN(v); });
+  const _st = document.getElementById(`chsort-tot-${year}`); if(_st) _st.textContent = fmtN(sum(_sorties));
   refreshMonthSummary(year);
 }
 function addCharge(year, cat) {
@@ -12180,8 +12229,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.84';
-const SW_VERSION = 'v364';
+const APP_VERSION = '13.85';
+const SW_VERSION = 'v365';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
@@ -12273,6 +12322,8 @@ const TRANSLATIONS = {
     'row.recurring_charges': '🔄 CHARGES RÉCURRENTES',
     'row.occasional_charges': '📌 CHARGES OCCASIONNELLES',
     'row.total_charges_sep': 'TOTAL CHARGES',
+    'row.total_sorties': 'SORTIES DU COMPTE',
+    'row.total_sorties_tip': "Tout ce qui quitte votre compte courant : les charges ci-dessus, plus les virements vers vos livrets et placements. Les retraits vers le compte et les intérêts n'y figurent pas — ils n'en sortent pas.",
     'row.total_revenus_sep': 'TOTAL REVENUS',
     'row.remaining_to_pay': '🔴 Reste à payer (charges non payées)',
     'tip.recurring_charges': 'Hors mouvements d’épargne : un virement vers un livret ou un placement n’est pas une dépense, l’argent change simplement de poche.',
@@ -13071,6 +13122,8 @@ const TRANSLATIONS = {
     'row.recurring_charges': '🔄 RECURRING COSTS',
     'row.occasional_charges': '📌 ONE-TIME COSTS',
     'row.total_charges_sep': 'TOTAL COSTS',
+    'row.total_sorties': 'LEAVING THE ACCOUNT',
+    'row.total_sorties_tip': "Everything that leaves your current account: the costs above, plus transfers to your savings and investments. Withdrawals back to the account and interest are not included — they do not leave it.",
     'row.total_revenus_sep': 'TOTAL REVENUES',
     'row.remaining_to_pay': '🔴 Remaining to pay (unpaid costs)',
     'tip.recurring_charges': 'Savings movements excluded: a transfer to a savings or investment account is not an expense, the money simply changes pocket.',
@@ -14084,6 +14137,14 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 // EmailJS SDK supprimé — emails via Cloudflare Worker
 const CHANGELOG = {
+  '13.85': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '💸', text: 'Charges & Dépenses fixes : une seconde ligne « SORTIES DU COMPTE » sous le TOTAL. Le TOTAL répond à « quel est le poids de mes charges » et laisse donc de côté les virements vers vos livrets — mettre 300 € de côté n’appauvrit personne. Mais l’argent quitte bel et bien le compte ce mois-là, et c’est le chiffre qu’on cherche devant son relevé bancaire. Les deux sont désormais affichés côte à côte, mois par mois.' },
+      { icon: '⚖️', text: 'Ce que cette ligne compte : les charges ordinaires et occasionnelles, plus les versements vers un livret ou un placement. Ce qu’elle ne compte pas : les retraits Livret → compte, qui sont de l’argent qui entre, et les intérêts, plus-values et moins-values, qui font bouger la valeur du placement sans qu’un centime ne passe par le compte. Mêmes règles que le calcul du solde, pour que les deux ne puissent pas diverger.' },
+      { icon: '🙈', text: 'La ligne ne s’affiche que si elle a quelque chose à dire : sans mouvement de livret, elle répèterait le TOTAL au centime près et reste donc masquée.' }
+    ]
+  },
   '13.78': {
     date: 'Décembre 2026',
     items: [
