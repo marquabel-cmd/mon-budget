@@ -3984,7 +3984,9 @@ function _tresorerieProjetee(year, accId) {
   const now = new Date();
   const anNow = now.getFullYear(), moisNow = now.getMonth();
   const an = parseInt(year);
-  const estReel = m => an < anNow || (an === anNow && m <= moisNow);
+  // Mois écoulés : seulement ce qui est coché. Le mois en cours fait partie de la prévision : ce qui n'est
+  // pas encore coché (salaire, factures de fin de mois) arrivera quand même d'ici la fin du mois.
+  const estReel = m => an < anNow || (an === anNow && m < moisNow);
 
   const concerne = r => isMain
     ? (r.inCalc !== false && (!r.accountId || r.accountId === 'acc_main'))
@@ -5632,11 +5634,35 @@ async function _revLienFetch(url) {
   return j;
 }
 // Ligne existante qui correspond probablement à la source (première année qui en a une)
+function _revLienPattern(line) {
+  const id = String(line.id || ''), lab = String(line.label || '');
+  const pats = [[/salaire/i, /salaire|salary|traitement|paie/i], [/pecule|p[ée]cule/i, /p[ée]cule|vacances|cong[ée]s?\s*pay[ée]s?|double/i], [/prime$|fin-?d/i, /prime.*(fin|ann[ée]e)|13/i],
+    [/anciennet/i, /anciennet/i], [/cheque|ch[eè]que|repas/i, /ch[eè]que|repas|meal/i], [/flexi/i, /flexi/i]];
+  return pats.find(([a]) => a.test(id) || a.test(lab)) || null;
+}
+// Réparation : une ligne créée par l'import (nom de la source, que des montants importés) alors qu'une ligne
+// existante du budget correspond à la même source → les montants comptaient deux fois. On relie la ligne
+// existante et on retire celle créée par l'import.
+function _revLienDoublons(data) {
+  const L = DATA._revLien; if (!L?.map) return false;
+  let fait = false;
+  (data.lignes || []).forEach(line => {
+    if (!line || typeof line.id !== 'string') return;
+    const p = _revLienPattern(line), def = String(line.label || line.id).slice(0, 80); if (!p) return;
+    const liees = getYears().flatMap(y => (DATA[y]?.revenus || []).filter(r => r.src === line.id).map(r => ({ y, r })));
+    if (!liees.length || liees.some(({ r }) => r.label !== def)) return;
+    const importee = r => Array.isArray(r.lv) && r.v.every((v, k) => !(parseFloat(v) || 0) || (r.lv[k] != null && Math.abs((parseFloat(v) || 0) - r.lv[k]) < 0.005));
+    if (!liees.every(({ r }) => importee(r))) return;
+    const noms = [...new Set(getYears().flatMap(y => (DATA[y]?.revenus || []).filter(r => !r.src && r.label !== def && p[1].test(r.label || '')).map(r => r.label)))];
+    if (noms.length !== 1) return;
+    liees.forEach(({ y, r }) => { const rows = DATA[y].revenus, i = rows.indexOf(r); if (i >= 0) rows.splice(i, 1); });
+    L.map[line.id] = noms[0]; fait = true;
+  });
+  return fait;
+}
 function _revLienSuggest(line) {
   const id = String(line.id || ''), lab = String(line.label || '');
-  const pats = [[/salaire/i, /salaire|salary|traitement|paie/i], [/pecule|p[ée]cule/i, /p[ée]cule|vacances/i], [/prime$|fin-?d/i, /prime.*(fin|ann[ée]e)|13/i],
-    [/anciennet/i, /anciennet/i], [/cheque|ch[eè]que|repas/i, /ch[eè]que|repas|meal/i], [/flexi/i, /flexi/i]];
-  const p = pats.find(([a]) => a.test(id) || a.test(lab));
+  const p = _revLienPattern(line);
   const ys = getYears().slice().reverse();
   for (const y of ys) {
     const rows = DATA[y]?.revenus || [];
@@ -5651,6 +5677,7 @@ function _revLienApply(data, opts) {
   const L = DATA._revLien; if (!L) return { changed: 0, kept: 0, years: [] };
   const map = L.map || {}, before = {}, eq = (a, b) => Math.abs(a - b) < 0.005;
   let changed = 0, kept = 0, meta = false;
+  if (_revLienDoublons(data)) meta = true;
   (data.lignes || []).forEach(line => {
     if (!line || typeof line.id !== 'string' || !line.mois || typeof line.mois !== 'object') return;
     let target = map[line.id] !== undefined ? map[line.id] : String(line.label || line.id).slice(0, 80);
@@ -5784,7 +5811,13 @@ async function revLienConfigurer(url) {
     const nmap = {};
     document.querySelectorAll('#revlien-modal select[data-rl]').forEach(s => { const l = lignes[+s.dataset.rl]; nmap[l.id] = s.value === '__new' ? String(l.label || l.id).slice(0, 80) : s.value; });
     // Une ligne liée qui change de cible n'est plus liée à cette source
-    getYears().forEach(y => (DATA[y].revenus || []).forEach(r => { if (r.src && nmap[r.src] !== undefined && nmap[r.src] !== r.label) { delete r.src; delete r.lv; delete r.lr; } }));
+    // Une ligne liée qui change de cible n'est plus liée à cette source. Si elle ne contient que des montants
+    // importés (aucun encodé à la main), c'est l'import qui l'a créée : on la retire, sinon elle compterait en double.
+    getYears().forEach(y => { const rows = DATA[y].revenus || [];
+      for (let i = rows.length - 1; i >= 0; i--) { const r = rows[i];
+        if (!r.src || nmap[r.src] === undefined || nmap[r.src] === r.label) continue;
+        const importee = Array.isArray(r.lv) && r.v.every((v, k) => !(parseFloat(v) || 0) || (r.lv[k] != null && Math.abs((parseFloat(v) || 0) - r.lv[k]) < 0.005));
+        if (importee) rows.splice(i, 1); else { delete r.src; delete r.lv; delete r.lr; } } });
     const envoiEl = document.getElementById('revlien-envoi');
     DATA._revLien = { url, map: nmap, ...(envoiEl && !envoiEl.checked ? { envoi: false } : {}) };
     const ecraser = !!document.getElementById('revlien-ecraser')?.checked;
@@ -12107,8 +12140,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.80';
-const SW_VERSION = 'v360';
+const APP_VERSION = '13.81';
+const SW_VERSION = 'v361';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
