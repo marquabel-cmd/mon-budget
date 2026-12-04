@@ -12229,8 +12229,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.85';
-const SW_VERSION = 'v365';
+const APP_VERSION = '13.86';
+const SW_VERSION = 'v366';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
@@ -14137,12 +14137,64 @@ document.addEventListener('DOMContentLoaded', () => {
 })();
 // EmailJS SDK supprimé — emails via Cloudflare Worker
 const CHANGELOG = {
+  '13.86': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📜', text: 'Six versions avaient traversé l’application sans un mot : de la 13.79 à la 13.84, cette fenêtre sautait de la 13.85 directement à la 13.78. Les revenus remplis automatiquement depuis un lien, la prévision de solde envoyée à l’appli qui planifie les congés, les dépenses courantes des mois à venir enfin estimées, le pécule de vacances compté deux fois : tout cela avait été publié en silence. Les six entrées manquantes sont écrites, et l’historique est complet.' }
+    ]
+  },
   '13.85': {
     date: 'Décembre 2026',
     items: [
       { icon: '💸', text: 'Charges & Dépenses fixes : une seconde ligne « SORTIES DU COMPTE » sous le TOTAL. Le TOTAL répond à « quel est le poids de mes charges » et laisse donc de côté les virements vers vos livrets — mettre 300 € de côté n’appauvrit personne. Mais l’argent quitte bel et bien le compte ce mois-là, et c’est le chiffre qu’on cherche devant son relevé bancaire. Les deux sont désormais affichés côte à côte, mois par mois.' },
       { icon: '⚖️', text: 'Ce que cette ligne compte : les charges ordinaires et occasionnelles, plus les versements vers un livret ou un placement. Ce qu’elle ne compte pas : les retraits Livret → compte, qui sont de l’argent qui entre, et les intérêts, plus-values et moins-values, qui font bouger la valeur du placement sans qu’un centime ne passe par le compte. Mêmes règles que le calcul du solde, pour que les deux ne puissent pas diverger.' },
       { icon: '🙈', text: 'La ligne ne s’affiche que si elle a quelque chose à dire : sans mouvement de livret, elle répèterait le TOTAL au centime près et reste donc masquée.' }
+    ]
+  },
+  '13.84': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📤', text: 'Le solde prévu envoyé à l’appli source part désormais accompagné des paiements fixes prévus, mois par mois. Le solde seul dit où l’on en sera ; il ne dit pas ce qui est déjà engagé. Un mois qui finit à 400 € ne se lit pas de la même façon selon qu’il reste 200 € ou 1 800 € de domiciliations à passer — l’appli qui vérifie qu’un congé tient peut maintenant en tenir compte.' },
+      { icon: '⚖️', text: 'Ce total ne retient que les charges du compte principal réellement encodées, et laisse de côté les virements vers un livret ainsi que les lignes décochées du calcul. Mêmes règles que pour le solde prévu, afin que les deux chiffres ne puissent pas raconter deux histoires différentes.' }
+    ]
+  },
+  '13.83': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '🧷', text: 'Une source qui apparaît après la liaison est rangée dans la ligne de revenus qui lui correspond, au lieu d’en créer une nouvelle. Une prime d’ancienneté n’est envoyée par l’appli source que lorsqu’elle approche : à ce moment-là, la ligne existait déjà dans votre budget et l’import en ajoutait une seconde, portant le même nom ou presque. Le montant se retrouvait compté deux fois.' },
+      { icon: '0️⃣', text: 'Un montant importé que la source n’envoie plus est remis à zéro. Cela arrive quand une prime estimée à part finit par être comprise dans le salaire de la fiche reçue : sans cela, deux lignes additionnaient le même argent. Seule la période couverte par la source est concernée — les années plus anciennes, qu’elle n’envoie plus du tout, restent intactes — et un montant que vous avez modifié à la main n’est jamais touché.' }
+    ]
+  },
+  '13.82': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '🧹', text: 'La réparation de la 13.81 laissait parfois une copie derrière elle : une ligne portant le nom de la source — « Pécule de vacances » — détachée de la liaison mais gardant tous ses montants, à côté de la ligne « Congé payé » désormais alimentée par l’import. Les deux étaient identiques au centime près, et le pécule comptait toujours double. Cette copie est maintenant retirée elle aussi, dès le premier import.' },
+      { icon: '🔒', text: 'Le retrait n’a lieu que si chacun des montants de la copie est identique à celui de la ligne liée. Une ligne qui porte des montants qui lui sont propres n’est pas une copie et reste en place.' }
+    ]
+  },
+  '13.81': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '🩹', text: 'Le pécule de vacances pouvait être compté deux fois. À la liaison, l’import ne reconnaissait pas « Congé payé » comme étant le pécule et créait sa propre ligne « Pécule de vacances » : les deux coexistaient, et le revenu du mois de mai était doublé. La correspondance accepte désormais « congé payé » et « double », et la réparation se fait toute seule — la ligne qui existait déjà est reliée à la source, celle créée par l’import est retirée.' },
+      { icon: '🗓️', text: 'Le mois en cours fait maintenant partie de la prévision, et non du constaté. Il n’était compté que pour ce qui était déjà pointé comme payé : le salaire pas encore versé et les factures de fin de mois manquaient au tableau, et le point bas prévu s’en trouvait faussé. Ce qui est encodé pour le mois en cours arrivera bel et bien d’ici le 31 : il est désormais projeté comme les mois suivants.' }
+    ]
+  },
+  '13.80': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '📈', text: 'Mon Budget peut renvoyer à l’appli source le solde prévu de votre compte, mois par mois, pour qu’elle vérifie qu’un congé ou un projet tient financièrement. L’envoi se coche au moment de la liaison, ne part que si l’appli source le propose, uniquement vers une adresse du même site que le lien d’origine, et seulement quand la prévision a changé.' },
+      { icon: '🛒', text: 'Les mois à venir tiennent compte des dépenses courantes. Rien n’y est encore saisi — courses, carburant, pharmacie — et la prévision les comptait donc pour zéro : le solde annoncé était trop optimiste de plusieurs centaines d’euros par mois. Elles sont maintenant estimées à la moyenne des trois derniers mois écoulés, le mois en cours, incomplet, étant laissé de côté. La note sous le graphique de trésorerie annonce le montant retenu.' },
+      { icon: '➡️', text: 'Les années s’enchaînent. Une année à venir dont le solde d’ouverture n’est pas saisi démarrait au seul solde des mois cochés payés, en ignorant tout ce qui restait à venir ; elle part désormais de là où s’arrête la prévision de l’année précédente.' },
+      { icon: '⚠️', text: 'Et si le compte doit passer sous zéro, on vous le dit, même si c’est pour l’année prochaine : le premier mois négatif est signalé sous le point bas du Résumé, toutes années confondues.' }
+    ]
+  },
+  '13.79': {
+    date: 'Décembre 2026',
+    items: [
+      { icon: '🔗', text: 'Vos revenus peuvent être remplis automatiquement depuis un lien. Une autre application — par exemple un agenda de travail, qui sait ce que vous allez gagner — publie ses montants mois par mois à une adresse, et Mon Budget les recopie dans vos lignes de revenus. Cela se met en place dans Configuration : collez le lien, puis choisissez quelle ligne de votre budget reçoit quelle source.' },
+      { icon: '📝', text: 'Chaque source alimente une seule ligne : l’estimation d’abord, le montant réel ensuite, et la case « reçu » se coche toute seule le jour où le versement est confirmé. Les lignes concernées portent une étiquette « 🔗 lié », pour qu’on sache d’où vient le chiffre. La mise à jour se refait d’elle-même à l’ouverture de l’application, puis au plus une fois par demi-heure.' },
+      { icon: '✋', text: 'Un montant que vous modifiez à la main n’est plus jamais écrasé. L’import retient la dernière valeur qu’il a écrite et renonce à toute cellule qui en diffère : votre correction est la vôtre, pas un écart à rattraper. La carte de Configuration indique combien de montants ont été gardés ainsi.' },
+      { icon: '↩️', text: 'Une copie de vos revenus est prise avant chaque import qui change quelque chose : « Annuler le dernier import » remet tout comme avant et met l’import automatique en pause. « Détacher la liaison » arrête les mises à jour en laissant les montants déjà importés dans le budget. Seules les années déjà créées sont remplies — l’import n’en invente aucune.' }
     ]
   },
   '13.78': {
