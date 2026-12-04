@@ -3995,9 +3995,18 @@ function _tresorerieProjetee(year, accId) {
   const myLinked = getAccounts().find(a => a.id === accId)?.linkedMethods || [];
 
   let bal = _compteStart(year, isMain ? 'acc_main' : accId);
+  // Année à venir dont le solde d'ouverture n'est pas saisi : elle démarre là où la prévision de l'année
+  // précédente s'arrête (et non au seul solde des mois cochés payés, qui ignore les mois encore à venir).
+  const sOuv = d.soldes || {}, ouvManuel = isMain ? (sOuv.compteIngSet === true || (parseFloat(sOuv.compteIng) || 0) !== 0)
+    : (sOuv.comptesSet?.[accId] === true || (parseFloat(sOuv.comptes?.[accId]) || 0) !== 0);
+  const pPrev = _prevYearOf(year);
+  if (an > anNow && !ouvManuel && pPrev) { const sp = _tresorerieProjetee(pPrev, accId); if (sp.length) bal = sp[11].solde; }
+  // Mois à venir : les dépenses courantes (courses, carburant…) ne sont pas encore saisies → estimées
+  const depEst = _depCourantesEstimees(accId);
   const serie = [];
   for (let m = 0; m < 12; m++) {
     const reel = estReel(m);
+    let varMois = 0;
 
     d.revenus.forEach(r => {
       if (!concerne(r)) return;
@@ -4015,24 +4024,61 @@ function _tresorerieProjetee(year, accId) {
       else bal -= parseFloat(r.v[m]) || 0;
     });
 
-    // Les dépenses variables n'existent que pour les mois déjà vécus : rien à
-    // projeter, on les additionne telles quelles.
+    // Dépenses variables : celles déjà saisies ; pour un mois à venir, au moins l'estimation
+    // des dépenses courantes (moyenne des 3 derniers mois écoulés).
     Object.values(d.vars || {}).forEach(txs => (txs || []).forEach(tx => {
       if (tx.month !== m) return;
       const montant = parseFloat(tx.amount) || 0;
       if (isMain) {
         if (tx.accountId && tx.accountId !== 'acc_main') return;
         if (excMeth.includes(tx.method)) return;
-        bal -= montant;
+        varMois += montant;
       } else {
-        if (tx.accountId === accId) { bal -= montant; return; }
-        if (!tx.accountId && myLinked.includes(tx.method)) bal -= montant;
+        if (tx.accountId === accId) { varMois += montant; return; }
+        if (!tx.accountId && myLinked.includes(tx.method)) varMois += montant;
       }
     }));
+    bal -= reel ? varMois : Math.max(varMois, depEst);
 
     serie.push({ mois: m, solde: Math.round(bal * 100) / 100, reel });
   }
   return serie;
+}
+// Dépenses courantes d'un mois « normal » : moyenne des dépenses variables des 3 derniers mois écoulés
+// (le mois en cours, incomplet, est exclu). Sert à projeter les mois à venir, où rien n'est encore saisi.
+function _depCourantesEstimees(accId) {
+  const isMain = !accId || accId === 'acc_main', now = new Date();
+  const secClaimed = getAccounts().slice(1).flatMap(a => a.linkedMethods || []);
+  const myLinked = getAccounts().find(a => a.id === accId)?.linkedMethods || [];
+  let tot = 0, n = 0;
+  for (let k = 1; k <= 3; k++) {
+    const dt = new Date(now.getFullYear(), now.getMonth() - k, 1), y = String(dt.getFullYear()), m = dt.getMonth(), d = DATA[y];
+    if (!d) continue;
+    const excMeth = [...new Set([...(d.excludeCalcMethods || []), ...secClaimed])];
+    let s = 0;
+    Object.values(d.vars || {}).forEach(txs => (txs || []).forEach(tx => {
+      if (tx.month !== m) return;
+      const a = parseFloat(tx.amount) || 0;
+      if (isMain) { if ((tx.accountId && tx.accountId !== 'acc_main') || excMeth.includes(tx.method)) return; s += a; }
+      else if (tx.accountId === accId || (!tx.accountId && myLinked.includes(tx.method))) s += a;
+    }));
+    tot += s; n++;
+  }
+  return n ? Math.round(tot / n * 100) / 100 : 0;
+}
+// Solde prévu du compte principal en fin de mois, du mois en cours à la dernière année du budget
+function _previsionSoldes() {
+  const now = new Date(), out = {};
+  getYears().filter(y => +y >= now.getFullYear()).forEach(y => _tresorerieProjetee(y, 'acc_main').forEach(p => {
+    if (+y === now.getFullYear() && p.mois < now.getMonth()) return;
+    out[`${y}-${String(p.mois + 1).padStart(2, '0')}`] = p.solde;
+  }));
+  return out;
+}
+// Premier mois à venir où le compte passerait sous zéro (toutes années confondues)
+function _premierMoisNegatif() {
+  const pr = _previsionSoldes(), M = Object.keys(pr).sort().find(k => pr[k] < 0);
+  return M ? { M, solde: pr[M] } : null;
 }
 // Le mois le plus bas de la période encore à venir : c'est l'information qui
 // décide d'une action, bien plus que le solde de fin d'année.
@@ -5607,8 +5653,12 @@ function _revLienApply(data, opts) {
   let changed = 0, kept = 0, meta = false;
   (data.lignes || []).forEach(line => {
     if (!line || typeof line.id !== 'string' || !line.mois || typeof line.mois !== 'object') return;
-    const target = map[line.id] !== undefined ? map[line.id] : String(line.label || line.id).slice(0, 80);
+    let target = map[line.id] !== undefined ? map[line.id] : String(line.label || line.id).slice(0, 80);
     if (target === '') return; // source ignorée
+    // Nouvelle année : ses lignes sont recopiées sans la marque de liaison → on retrouve la ligne par le nom
+    // qu'elle porte dans la dernière année déjà liée (même si elle a été renommée depuis la liaison).
+    const nomLie = getYears().map(y => (DATA[y]?.revenus || []).find(r => r.src === line.id)?.label).filter(Boolean).pop();
+    if (nomLie) target = nomLie;
     Object.keys(line.mois).sort().forEach(M => {
       const x = line.mois[M];
       if (!/^\d{4}-\d\d$/.test(M)) return;
@@ -5640,6 +5690,22 @@ function _revLienApply(data, opts) {
   if (changed > 0) _safeSetItem(_revLienKey('annuler'), JSON.stringify({ t: Date.now(), n: changed, years: before }));
   return { changed, kept, years: Object.keys(before), dirty: changed > 0 || meta };
 }
+// Renvoi de la prévision du solde à l'appli source, si elle le propose (champ `retour`) et que l'utilisateur l'a accepté.
+// Envoyé seulement quand la prévision change. L'adresse doit être sur le même site que la source.
+async function _revLienEnvoyerPrevision(data, force) {
+  const L = DATA._revLien; if (!L || L.envoi === false || !data?.retour) return;
+  let ok = false; try { ok = new URL(data.retour).origin === new URL(L.url).origin; } catch (e) {}
+  if (!ok) return;
+  const mois = _previsionSoldes(); if (!Object.keys(mois).length) return;
+  const corps = JSON.stringify({ app: 'Mon Budget', maj: new Date().toISOString(), dep: _depCourantesEstimees('acc_main'), mois });
+  const sig = JSON.stringify([mois, _depCourantesEstimees('acc_main')]), st = _revLienState();
+  if (!force && st.envoiSig === sig && Date.now() - new Date(st.envoi || 0).getTime() < 6 * 3600 * 1000) return;
+  try {
+    const r = await fetch(data.retour, { method: 'POST', body: corps, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    _revLienSetState({ envoi: new Date().toISOString(), envoiSig: sig, envoiErr: '', retour: true });
+  } catch (e) { _revLienSetState({ envoiErr: String(e.message || e).slice(0, 120), retour: true }); }
+}
 async function revLienImport(manuel, opts) {
   const L = DATA?._revLien;
   if (!L?.url || _revLienBusy) return;
@@ -5652,6 +5718,7 @@ async function revLienImport(manuel, opts) {
     const r = _revLienApply(data, opts);
     _revLienSetState({ last: new Date().toISOString(), err: '', app: String(data.app || '').slice(0, 60), n: r.changed, kept: r.kept });
     if (r.dirty || manuel) { r.years.forEach(y => renderYear(y)); dSave(); }
+    _revLienEnvoyerPrevision(data, manuel);
     if (r.changed > 0) showToast(_RL(`🔗 Revenus mis à jour : ${r.changed} montant(s)`, `🔗 Income updated: ${r.changed} amount(s)`));
     else if (manuel) showToast(_RL('🔗 Revenus déjà à jour', '🔗 Income already up to date'));
   } catch (e) {
@@ -5705,6 +5772,8 @@ async function revLienConfigurer(url) {
   _revLienModal(`<h3>🔗 ${_RL('Revenus de', 'Income from')} ${_esc(data.app || _RL('l’autre appli', 'the other app'))}</h3>
     <p style="font-size:12px;color:var(--gray);margin:0 0 6px">${_RL('Choisis la ligne de revenus qui reçoit chaque montant. Les montants estimés sont remplacés par le réel une fois versé, et « reçu » se coche tout seul. Un montant que tu modifies à la main n’est plus jamais touché.', 'Choose the income row for each amount. Estimates are replaced by the real amount once paid, and “received” is ticked automatically. An amount you edit by hand is never touched again.')}</p>
     ${rowsHtml}
+    ${data.retour ? `<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-top:10px;cursor:pointer"><input type="checkbox" id="revlien-envoi" style="margin-top:2px"${DATA._revLien?.envoi === false ? '' : ' checked'}>
+      <span>${_RL('Envoyer à cette appli le solde prévu de mon compte, mois par mois (pour qu’elle vérifie que le compte tiendra)', 'Send this app my account’s forecast balance, month by month (so it can check the account will hold)')}</span></label>` : ''}
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin-top:10px;cursor:pointer"><input type="checkbox" id="revlien-ecraser" style="margin-top:2px">
       <span>${_RL('Remplacer aussi les montants déjà encodés et cochés « reçu » par les montants de la source (sinon ils sont gardés tels quels)', 'Also replace amounts already entered and ticked “received” with the source amounts (otherwise they are kept as they are)')}</span></label>
     <p style="font-size:11px;color:var(--gray);margin:10px 0 0">${_RL('Seules les années déjà créées dans ton budget sont remplies. Une copie est faite avant chaque import : « Annuler le dernier import » la remet.', 'Only years already in your budget are filled. A copy is kept before each import: “Undo last import” restores it.')}</p>
@@ -5716,7 +5785,8 @@ async function revLienConfigurer(url) {
     document.querySelectorAll('#revlien-modal select[data-rl]').forEach(s => { const l = lignes[+s.dataset.rl]; nmap[l.id] = s.value === '__new' ? String(l.label || l.id).slice(0, 80) : s.value; });
     // Une ligne liée qui change de cible n'est plus liée à cette source
     getYears().forEach(y => (DATA[y].revenus || []).forEach(r => { if (r.src && nmap[r.src] !== undefined && nmap[r.src] !== r.label) { delete r.src; delete r.lv; delete r.lr; } }));
-    DATA._revLien = { url, map: nmap };
+    const envoiEl = document.getElementById('revlien-envoi');
+    DATA._revLien = { url, map: nmap, ...(envoiEl && !envoiEl.checked ? { envoi: false } : {}) };
     const ecraser = !!document.getElementById('revlien-ecraser')?.checked;
     _revLienClose(); _revLienLastTry = 0;
     revLienImport(true, { ecraser });
@@ -5754,6 +5824,8 @@ function _revLienCard() {
     <div style="font-size:12px;line-height:1.6;margin-bottom:8px">
       ${_RL('Source', 'Source')} : <b>${_esc(st.app || host)}</b>${st.app && host ? ` <span style="color:var(--gray)">(${_esc(host)})</span>` : ''}<br>
       ${_RL('Lignes liées', 'Linked rows')} : <b>${nb}</b> · ${_RL('dernier import', 'last import')} : <b>${when(st.last)}</b>${st.kept ? ` · ${st.kept} ${_RL('montant(s) modifié(s) à la main, gardé(s)', 'hand-edited amount(s) kept')}` : ''}
+      ${st.retour && L.envoi !== false ? `<br>${_RL('Solde prévu envoyé', 'Forecast balance sent')} : <b>${when(st.envoi)}</b>${st.envoiErr ? ` <span style="color:var(--red)">⚠️ ${_esc(st.envoiErr)}</span>` : ''}` : ''}
+      ${(() => { const n = _premierMoisNegatif(); return n ? `<br><span style="color:var(--red);font-weight:600">⚠️ ${_RL('Compte prévu sous zéro en', 'Account forecast below zero in')} ${getMonths()[+n.M.slice(5) - 1]} ${n.M.slice(0, 4)} : ${fmt(n.solde)}</span>` : ''; })()}
       ${L.pause ? `<br><span style="color:#c07800;font-weight:600">⏸ ${_RL('Import automatique en pause', 'Automatic import paused')}</span>` : ''}
       ${st.err && (!st.last || st.errAt > st.last) ? `<br><span style="color:var(--red)">⚠️ ${_esc(st.err)} (${when(st.errAt)})</span>` : ''}</div>
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -7711,13 +7783,16 @@ function _jumpToFixedRow(year, section) {
 // moyenne.
 function _pointBasHtml(year) {
   const bas = _pointBasTresorerie(year, 'acc_main');
-  if (!bas) return '';
+  const neg = _premierMoisNegatif(), negAilleurs = neg && neg.M.slice(0, 4) !== String(year) && (!bas || bas.solde >= 0) && +year === new Date().getFullYear();
+  const alerteSuite = negAilleurs ? `<div style="font-size:11px;margin-top:6px;padding:6px 8px;border-radius:6px;line-height:1.45;background:#FEF0F1;color:#c0392b">
+      ⚠️ Compte prévu sous zéro en <b>${getMonths()[+neg.M.slice(5) - 1]} ${neg.M.slice(0, 4)}</b> : <b>${fmt(neg.solde)}</b></div>` : '';
+  if (!bas) return alerteSuite;
   const alerte = bas.solde < 0;
   return `<div style="font-size:11px;margin-top:6px;padding:6px 8px;border-radius:6px;line-height:1.45;
       background:${alerte ? '#FEF0F1' : 'var(--surface-alt)'};color:${alerte ? '#c0392b' : 'var(--gray)'}">
       ${alerte ? '⚠️' : '📉'} Point bas prévu : <b>${getMonths()[bas.mois]}</b>,
       <b style="color:${alerte ? '#c0392b' : 'var(--text)'}">${fmt(bas.solde)}</b>
-    </div>`;
+    </div>` + alerteSuite;
 }
 function renderKpiCards(year) {
   const rv = revTotal(year), dep = depTotal(year), ch = chgTotal(year), bal = balance(year);
@@ -9799,7 +9874,7 @@ function buildTresorerieChart() {
   const note = document.getElementById('chart-treso-note');
   if (note) {
     note.innerHTML = bas
-      ? `Point bas prévu : <b>${getMonths()[bas.mois]}</b>, <b style="color:${bas.solde < 0 ? '#F04F5B' : 'var(--text)'}">${fmt(bas.solde)}</b>. Trait plein = constaté, pointillés = prévu d'après vos montants déjà saisis.`
+      ? `Point bas prévu : <b>${getMonths()[bas.mois]}</b>, <b style="color:${bas.solde < 0 ? '#F04F5B' : 'var(--text)'}">${fmt(bas.solde)}</b>. Trait plein = constaté, pointillés = prévu d'après vos montants déjà saisis${_depCourantesEstimees('acc_main') ? `, dépenses courantes estimées à ${fmt(_depCourantesEstimees('acc_main'))}/mois (moyenne des 3 derniers mois)` : ''}.`
       : `Année entièrement écoulée : la courbe ne montre que du constaté.`;
   }
   _charts.treso = new Chart(canvas, {
@@ -12032,8 +12107,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.79';
-const SW_VERSION = 'v359';
+const APP_VERSION = '13.80';
+const SW_VERSION = 'v360';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
