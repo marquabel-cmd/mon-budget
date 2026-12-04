@@ -5690,6 +5690,9 @@ function _revLienApply(data, opts) {
   if (_revLienDoublons(data)) meta = true;
   (data.lignes || []).forEach(line => {
     if (!line || typeof line.id !== 'string' || !line.mois || typeof line.mois !== 'object') return;
+    // Source apparue après la liaison (ex. prime d'ancienneté, envoyée seulement quand elle approche) :
+    // on la range dans la ligne du budget qui lui correspond, et non dans une nouvelle ligne en double.
+    if (map[line.id] === undefined) { const sug = _revLienSuggest(line); if (sug) { map[line.id] = sug; L.map = map; meta = true; } }
     let target = map[line.id] !== undefined ? map[line.id] : String(line.label || line.id).slice(0, 80);
     if (target === '') return; // source ignorée
     // Nouvelle année : ses lignes sont recopiées sans la marque de liaison → on retrouve la ligne par le nom
@@ -5724,6 +5727,24 @@ function _revLienApply(data, opts) {
       if (ch) changed++;
     });
   });
+  // Montant importé que la source n'envoie plus (ex. prime estimée à part, désormais comprise dans le salaire
+  // de la fiche reçue) : remis à zéro s'il n'a pas été modifié à la main — sinon il compterait deux fois.
+  // Seulement dans la période couverte par la source (les années plus anciennes ne sont plus envoyées).
+  const tousMois = (data.lignes || []).flatMap(l => Object.keys(l?.mois || {})).filter(M => /^\d{4}-\d\d$/.test(M)).sort();
+  if (tousMois.length) {
+    const deb = tousMois[0], fin = tousMois[tousMois.length - 1], parId = {};
+    (data.lignes || []).forEach(l => { if (l && typeof l.id === 'string') parId[l.id] = l.mois || {}; });
+    getYears().forEach(y => (DATA[y]?.revenus || []).forEach(row => {
+      if (!row.src || !Array.isArray(row.lv)) return;
+      row.lv.forEach((lv, mi) => {
+        const M = `${y}-${String(mi + 1).padStart(2, '0')}`;
+        if (lv == null || M < deb || M > fin || parId[row.src]?.[M]) return;
+        if (!before[y]) before[y] = JSON.parse(JSON.stringify(DATA[y].revenus));
+        if (eq(parseFloat(row.v[mi]) || 0, lv)) { row.v[mi] = 0; changed++; }
+        row.lv[mi] = null; if (Array.isArray(row.lr)) row.lr[mi] = false; meta = true;
+      });
+    }));
+  }
   if (changed > 0) _safeSetItem(_revLienKey('annuler'), JSON.stringify({ t: Date.now(), n: changed, years: before }));
   return { changed, kept, years: Object.keys(before), dirty: changed > 0 || meta };
 }
@@ -12150,8 +12171,8 @@ const FREE_MAX_CATS  = 3;
 const FREE_MAX_YEARS = 1;
 
 // ── CHANGELOG ──
-const APP_VERSION = '13.82';
-const SW_VERSION = 'v362';
+const APP_VERSION = '13.83';
+const SW_VERSION = 'v363';
 
 // ── AUTO-UPDATE CHECK ──
 // `_versionAnnoncee` plutôt qu'un simple booléen : fermer la bannière d'une
